@@ -1,0 +1,226 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { createDeck } = require('../game/tiles');
+const { getDiscardClaims } = require('../game/rules');
+const { chooseSelfAction, chooseClaim, chooseDiscard } = require('../game/bot');
+
+const DECK = createDeck();
+
+function tilesFromIndices(indices) {
+  const used = new Array(34).fill(0);
+  return indices.map((idx) => {
+    const copy = used[idx];
+    used[idx] += 1;
+    return DECK[idx * 4 + copy];
+  });
+}
+
+function tileCopy(index, copy = 0) {
+  return DECK[index * 4 + copy];
+}
+
+describe('game/bot', () => {
+  describe('chooseSelfAction', () => {
+    it('always chooses win when canWin is true even if kongOptions exist', () => {
+      const action = chooseSelfAction({
+        handTiles: [],
+        openMelds: [],
+        selfActions: {
+          canWin: true,
+          kongOptions: [{ kind: 'concealed', index: 0, tileIds: [0, 1, 2, 3] }],
+        },
+      });
+      assert.deepEqual(action, { type: 'win' });
+    });
+
+    it('declares an available kong (preferring added over concealed) and returns null otherwise', () => {
+      const kong = chooseSelfAction({
+        handTiles: [],
+        openMelds: [],
+        selfActions: {
+          canWin: false,
+          kongOptions: [
+            { kind: 'concealed', index: 0, tileIds: [0, 1, 2, 3] },
+            { kind: 'added', index: 27, tileIds: [111] },
+          ],
+        },
+      });
+      assert.deepEqual(kong, { type: 'kong', kind: 'added', index: 27, tileIds: [111] });
+
+      const none = chooseSelfAction({
+        handTiles: [],
+        openMelds: [],
+        selfActions: { canWin: false, kongOptions: [] },
+      });
+      assert.equal(none, null);
+    });
+  });
+
+  describe('chooseClaim', () => {
+    it('always claims win when available', () => {
+      const handTiles = tilesFromIndices([0, 0, 0, 9, 9, 9, 18, 18, 18, 27, 27, 27, 31]);
+      const discardedTile = tileCopy(31, 1);
+      const claims = getDiscardClaims({
+        seat: 1,
+        discarder: 0,
+        tile: discardedTile,
+        handTiles,
+        openMelds: [],
+        wallRemaining: 15,
+      });
+
+      assert.deepEqual(
+        chooseClaim({ handTiles, openMelds: [], claims, discardedTile }),
+        { type: 'win' },
+      );
+    });
+
+    it('claims discard kong when holding 3 matching tiles and wallRemaining > 0', () => {
+      const handTiles = tilesFromIndices([4, 4, 4, 9, 9, 9, 18, 19, 20, 27, 28, 31, 32]);
+      const discardedTile = tileCopy(4, 3);
+      const claims = getDiscardClaims({
+        seat: 2,
+        discarder: 0,
+        tile: discardedTile,
+        handTiles,
+        openMelds: [],
+        wallRemaining: 10,
+      });
+
+      const decision = chooseClaim({ handTiles, openMelds: [], claims, discardedTile });
+      assert.deepEqual(decision, {
+        type: 'kong',
+        kind: 'discard',
+        index: 4,
+        tileIds: claims.kongOption.tileIds,
+      });
+    });
+
+    it('passes when chi would only trade an already-complete sequence for an open one', () => {
+      // Hand already contains complete sequence 4W 5W 6W (indices 3, 4, 5)
+      const handTiles = tilesFromIndices([3, 4, 5, 9, 9, 9, 18, 18, 18, 27, 27, 31, 32]);
+      const discardedTile = tileCopy(4, 1); // 5W: chi option [3, 5] breaks 3-4-5 into open 3-4-5 + orphan 4
+      const claims = getDiscardClaims({
+        seat: 1,
+        discarder: 0,
+        tile: discardedTile,
+        handTiles,
+        openMelds: [],
+        wallRemaining: 20,
+      });
+
+      assert.ok(claims.chiOptions.length > 0);
+      assert.deepEqual(
+        chooseClaim({ handTiles, openMelds: [], claims, discardedTile }),
+        { type: 'pass' },
+      );
+    });
+
+    it('claims pong or chi when it cleanly completes a meld without hurting hand shape', () => {
+      // Isolated pair of Red Dragons (31, 31) with isolated junk -> should pong
+      const pongHand = tilesFromIndices([31, 31, 0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 32]);
+      const rdTile = tileCopy(31, 2);
+      const pongClaims = getDiscardClaims({
+        seat: 2,
+        discarder: 0,
+        tile: rdTile,
+        handTiles: pongHand,
+        openMelds: [],
+        wallRemaining: 25,
+      });
+      assert.deepEqual(
+        chooseClaim({ handTiles: pongHand, openMelds: [], claims: pongClaims, discardedTile: rdTile }),
+        { type: 'pong' },
+      );
+
+      // Clean open-ended wait 4W 5W (indices 3, 4) with 6W discarded -> should chi
+      const chiHand = tilesFromIndices([3, 4, 9, 9, 9, 18, 18, 18, 27, 27, 28, 30, 32]);
+      const sixW = tileCopy(5, 0);
+      const chiClaims = getDiscardClaims({
+        seat: 1,
+        discarder: 0,
+        tile: sixW,
+        handTiles: chiHand,
+        openMelds: [],
+        wallRemaining: 25,
+      });
+      const chiDecision = chooseClaim({
+        handTiles: chiHand,
+        openMelds: [],
+        claims: chiClaims,
+        discardedTile: sixW,
+      });
+      assert.equal(chiDecision.type, 'chi');
+      assert.deepEqual(chiDecision.tileIds, chiClaims.chiOptions[0].tileIds);
+    });
+
+    it('passes when no claims are available', () => {
+      const decision = chooseClaim({
+        handTiles: tilesFromIndices([0, 1, 2]),
+        openMelds: [],
+        claims: { canWin: false, kongOption: null, canPong: false, chiOptions: [] },
+        discardedTile: tileCopy(27, 0),
+      });
+      assert.deepEqual(decision, { type: 'pass' });
+    });
+  });
+
+  describe('chooseDiscard', () => {
+    it('discards isolated winds/dragons before terminals and connected suited tiles', () => {
+      const handTiles = tilesFromIndices([
+        0, 1, 2, // complete sequence
+        9, 9, 9, // triplet
+        18, 19, // connected suit
+        22, 22, // pair
+        8, // isolated terminal 9W
+        27, // isolated wind E
+        4, // isolated mid-suit 5W
+        33, // isolated dragon WD (Wait: E and WD are both honors)
+      ]);
+      const tileId = chooseDiscard({ handTiles, openMelds: [] });
+      assert.ok(handTiles.some((t) => t.id === tileId));
+      const picked = handTiles.find((t) => t.id === tileId);
+      assert.ok(picked.index === 27 || picked.index === 33);
+    });
+
+    it('prefers discarding a dead honor over a live honor when visibleCounts is supplied', () => {
+      const handTiles = tilesFromIndices([0, 1, 2, 9, 10, 11, 18, 19, 20, 22, 22, 27, 31, 4]);
+      const visibleCounts = new Array(34).fill(0);
+      visibleCounts[31] = 3; // Red dragon completely dead
+      const tileId = chooseDiscard({ handTiles, openMelds: [], visibleCounts });
+      assert.equal(DECK[tileId].index, 31);
+    });
+
+    it('discards isolated terminal before connected mid-suit tiles, pairs, and triplets', () => {
+      const handTiles = tilesFromIndices([
+        1, 2, // 2W 3W
+        4, 5, // 5W 6W
+        9, 9, // pair 1P
+        18, 18, 18, // triplet 1S
+        22, 23, 24, // 5S 6S 7S
+        17, // isolated terminal 9P
+        13, // isolated mid-suit 5P
+      ]);
+      const tileId = chooseDiscard({ handTiles, openMelds: [] });
+      assert.equal(DECK[tileId].index, 17);
+    });
+
+    it('discards the duplicate tile in 1W-1W-2W-3W instead of breaking the sequence', () => {
+      const noHonor = tilesFromIndices([0, 0, 1, 2, 9, 9, 9, 18, 19, 20, 22, 23, 24, 25]);
+      const tileId = chooseDiscard({ handTiles: noHonor, openMelds: [] });
+      assert.ok(noHonor.some((t) => t.id === tileId));
+      // Best extra floating tile is either 0 (leaving 0-1-2) or 25 (leaving 22-23-24), never breaking 9-9-9 or 18-19-20
+      const pickedIdx = DECK[tileId].index;
+      assert.ok(pickedIdx === 0 || pickedIdx === 25, `unexpected discard index ${pickedIdx}`);
+    });
+
+    it('always returns a tileId present in handTiles for single-tile and general hands', () => {
+      const single = [tileCopy(12, 2)];
+      assert.equal(chooseDiscard({ handTiles: single, openMelds: [] }), single[0].id);
+
+      assert.throws(() => chooseDiscard({ handTiles: [], openMelds: [] }));
+    });
+  });
+});
