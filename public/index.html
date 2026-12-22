@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mahjong — 136-Tile Tabletop</title>
+  <title>Mahjong — Tabletop</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -34,7 +34,7 @@
             <span class="brand-mark" aria-hidden="true">中</span>
             <div class="brand-copy">
               <h1>Mahjong</h1>
-              <p class="subtitle">Barebones 136-Tile Tabletop</p>
+              <p class="subtitle">Barebones 136 &amp; HK Old Style 144</p>
             </div>
           </div>
           <div class="lobby-header-actions">
@@ -115,6 +115,44 @@
             <button id="lobby-leave-btn" class="btn btn-ghost btn-sm" type="button">Leave Room</button>
           </div>
 
+          <!-- Variant & HK Rules Bar -->
+          <div id="lobby-rules-bar" class="lobby-rules-bar" role="region" aria-label="Game rules">
+            <div id="lobby-rules-host" class="lobby-rules-host hidden">
+              <div class="rules-group">
+                <span class="meta-label">Variant</span>
+                <div class="variant-toggle" role="radiogroup" aria-label="Mahjong variant">
+                  <button id="variant-barebones-btn" class="variant-btn is-active" type="button" role="radio" aria-checked="true">Barebones (136)</button>
+                  <button id="variant-hk-btn" class="variant-btn" type="button" role="radio" aria-checked="false">HK Old Style (144)</button>
+                </div>
+              </div>
+              <div id="lobby-hk-options" class="lobby-hk-options hidden">
+                <label class="rule-select-label" for="hk-min-fan-select">
+                  <span>Min Fan</span>
+                  <select id="hk-min-fan-select" class="rule-select">
+                    <option value="0">0F</option>
+                    <option value="1">1F</option>
+                    <option value="2">2F</option>
+                    <option value="3" selected>3F</option>
+                    <option value="4">4F</option>
+                    <option value="5">5F</option>
+                  </select>
+                </label>
+                <label class="rule-select-label" for="hk-max-fan-select">
+                  <span>Max Cap</span>
+                  <select id="hk-max-fan-select" class="rule-select">
+                    <option value="8">8F</option>
+                    <option value="10" selected>10F</option>
+                    <option value="13">13F</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div id="lobby-rules-guest" class="lobby-rules-guest hidden">
+              <span class="meta-label">Rules</span>
+              <span id="lobby-rules-summary" class="rules-summary-pill">Barebones (136 tiles)</span>
+            </div>
+          </div>
+
           <div class="lobby-table-preview" role="region" aria-label="4-seat table preview">
             <div id="lobby-seat-top" class="lobby-seat lobby-seat-top"></div>
             <div id="lobby-seat-left" class="lobby-seat lobby-seat-left"></div>
@@ -146,8 +184,13 @@
               <span id="table-copy-feedback" class="copy-hint">Copy</span>
             </button>
           </div>
-          <div class="hud-chip hud-phase-chip">
-            <span id="table-phase-label" class="hud-value">Playing</span>
+          <div class="corner-tl-meta">
+            <div class="hud-chip hud-phase-chip">
+              <span id="table-phase-label" class="hud-value">Playing</span>
+            </div>
+            <div id="hk-round-pill" class="hud-chip hud-round-chip hidden">
+              <span id="hk-round-label" class="hud-value">East 1 · 3–10F</span>
+            </div>
           </div>
         </div>
 
@@ -158,6 +201,7 @@
             <div class="seat-assets">
               <div class="opponent-backs" id="backs-top" aria-label="Closed hand"></div>
               <div class="open-melds" id="melds-top" aria-label="Open melds"></div>
+              <div class="flower-strip hidden" id="flowers-top" aria-label="Flowers and seasons"></div>
             </div>
           </div>
           <div class="discard-river river-horizontal" id="river-top" aria-label="Discards"></div>
@@ -170,6 +214,7 @@
             <span class="conn-dot" aria-hidden="true"></span>
             <span class="conn-label">Live</span>
           </span>
+          <button id="hk-guide-btn" class="btn btn-secondary btn-sm guide-btn hidden" type="button" aria-haspopup="dialog" aria-controls="hk-guide-modal">Guide</button>
           <div class="corner-tr-actions">
             <button
               id="sound-toggle-table"
@@ -196,6 +241,7 @@
         <section id="zone-left" class="seat-zone zone-left" aria-label="Left opponent">
           <div class="side-meta">
             <div class="seat-header" id="seat-header-left"></div>
+            <div class="flower-strip flower-strip-side hidden" id="flowers-left" aria-label="Flowers and seasons"></div>
             <div class="side-rack">
               <div class="opponent-backs opponent-backs-side" id="backs-left" aria-label="Closed hand"></div>
               <div class="open-melds open-melds-side" id="melds-left" aria-label="Open melds"></div>
@@ -248,6 +294,7 @@
           <div class="discard-river river-side" id="river-right" aria-label="Discards"></div>
           <div class="side-meta">
             <div class="seat-header" id="seat-header-right"></div>
+            <div class="flower-strip flower-strip-side hidden" id="flowers-right" aria-label="Flowers and seasons"></div>
             <div class="side-rack">
               <div class="opponent-backs opponent-backs-side" id="backs-right" aria-label="Closed hand"></div>
               <div class="open-melds open-melds-side" id="melds-right" aria-label="Open melds"></div>
@@ -263,6 +310,7 @@
           <div class="bottom-upper">
             <div class="my-meta-col">
               <div class="seat-header seat-header-self" id="seat-header-bottom"></div>
+              <div class="flower-strip hidden" id="flowers-bottom" aria-label="Your flowers and seasons"></div>
               <p id="turn-status-hint" class="turn-status-hint" aria-live="polite"></p>
             </div>
             <div class="discard-river river-self" id="river-bottom" aria-label="Your discards"></div>
@@ -294,6 +342,23 @@
       </div>
     </main>
 
+    <!-- ================= HK SCORING GUIDE MODAL ================= -->
+    <div id="hk-guide-modal" class="modal-backdrop guide-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hk-guide-title">
+      <div class="modal-card guide-card">
+        <header class="guide-header">
+          <div>
+            <span class="modal-outcome-badge">Hong Kong Old Style · 144 Tiles</span>
+            <h2 id="hk-guide-title">Scoring Guide</h2>
+            <p id="hk-guide-active-rules" class="guide-active-rules"></p>
+          </div>
+          <button id="hk-guide-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close scoring guide">Close</button>
+        </header>
+        <div id="hk-guide-body" class="guide-body">
+          <p class="guide-status">Loading scoring guide…</p>
+        </div>
+      </div>
+    </div>
+
     <!-- ================= ROUND-END MODAL ================= -->
     <div id="round-end-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="round-end-title">
       <div class="modal-card">
@@ -312,9 +377,28 @@
           </div>
         </div>
 
+        <div id="round-end-hk-section" class="modal-hk-section hidden">
+          <div class="modal-hk-header">
+            <span class="modal-hand-label">Fan Breakdown</span>
+            <span id="round-end-fan-total" class="fan-total-pill"></span>
+          </div>
+          <ul id="round-end-fan-list" class="fan-list"></ul>
+        </div>
+
+        <div id="round-end-deltas-section" class="modal-hk-section hidden">
+          <div class="modal-hand-label">Points</div>
+          <div id="round-end-deltas" class="delta-grid"></div>
+        </div>
+
+        <div id="round-end-standings-section" class="modal-hk-section hidden">
+          <div class="modal-hand-label">Final Standings</div>
+          <ol id="round-end-standings" class="standings-list"></ol>
+        </div>
+
         <footer class="modal-footer">
           <div id="round-end-host-controls" class="modal-actions hidden">
             <button id="play-again-btn" class="btn btn-primary" type="button">Play Again</button>
+            <button id="new-match-btn" class="btn btn-primary hidden" type="button">New Match</button>
             <button id="return-lobby-btn" class="btn btn-secondary" type="button">Return to Lobby</button>
           </div>
           <p id="round-end-waiting" class="modal-waiting hidden">Waiting for host…</p>

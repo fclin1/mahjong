@@ -222,5 +222,25 @@ describe('game/bot', () => {
 
       assert.throws(() => chooseDiscard({ handTiles: [], openMelds: [] }));
     });
+
+    it('values dragons and seat/round winds higher in hk-old-style than junk winds', () => {
+      // Seat=East (0), Round=East (0). Hand has isolated Red Dragon (31), West Wind (29, junk), East Wind (27, double), plus melds/pairs
+      const handTiles = tilesFromIndices([0, 1, 2, 9, 10, 11, 18, 19, 20, 22, 22, 27, 29, 31]);
+      const tileId = chooseDiscard({
+        handTiles,
+        openMelds: [],
+        ctx: { variant: 'hk-old-style', seatWind: 0, roundWind: 0 },
+      });
+      assert.equal(DECK[tileId].index, 29);
+
+      // Even compared against an isolated terminal (9W = index 8), HK bot discards 9W before Red Dragon (31) or Double East (27)
+      const withTerminal = tilesFromIndices([0, 1, 2, 9, 10, 11, 18, 19, 20, 22, 22, 8, 27, 31]);
+      const termId = chooseDiscard({
+        handTiles: withTerminal,
+        openMelds: [],
+        ctx: { variant: 'hk-old-style', seatWind: 0, roundWind: 0 },
+      });
+      assert.equal(DECK[termId].index, 8);
+    });
   });
 });

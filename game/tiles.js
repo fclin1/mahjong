@@ -4,6 +4,8 @@ const crypto = require('node:crypto');
 
 const TOTAL_TILES = 136;
 const KIND_COUNT = 34;
+const BONUS_KIND_COUNT = 8;
+const TOTAL_TILES_HK = TOTAL_TILES + BONUS_KIND_COUNT;
 
 function buildTileDefs() {
   const defs = [];
@@ -60,6 +62,51 @@ function buildTileDefs() {
 
 const TILE_DEFS = buildTileDefs();
 
+function buildBonusDefs() {
+  const flowers = ['梅', '蘭', '菊', '竹'];
+  const seasons = ['春', '夏', '秋', '冬'];
+  const defs = [];
+  let index = KIND_COUNT;
+
+  for (let i = 0; i < flowers.length; i++) {
+    defs.push(Object.freeze({
+      index,
+      suit: 'flower',
+      value: i + 1,
+      code: `F${i + 1}`,
+      label: `F${i + 1}`,
+      glyph: flowers[i],
+    }));
+    index += 1;
+  }
+
+  for (let i = 0; i < seasons.length; i++) {
+    defs.push(Object.freeze({
+      index,
+      suit: 'season',
+      value: i + 1,
+      code: `S${i + 1}`,
+      label: `S${i + 1}`,
+      glyph: seasons[i],
+    }));
+    index += 1;
+  }
+
+  return Object.freeze(defs);
+}
+
+const BONUS_DEFS = buildBonusDefs();
+const ALL_TILE_DEFS = Object.freeze([...TILE_DEFS, ...BONUS_DEFS]);
+
+/**
+ * Returns true iff tile is a Flower or Season bonus tile.
+ * @param {{suit?: string}|null|undefined} tile
+ * @returns {boolean}
+ */
+function isBonusTile(tile) {
+  return Boolean(tile && (tile.suit === 'flower' || tile.suit === 'season'));
+}
+
 /**
  * Returns the suit name for a tile kind index (0..33).
  * @param {number} index
@@ -82,11 +129,14 @@ function isNumberedSuit(index) {
 }
 
 /**
- * Creates the standard 136-tile deck (4 copies of each of the 34 tile kinds).
- * @returns {Array<{id: number, index: number, suit: string, value: number, code: string, label: string}>}
+ * Creates the standard 136-tile deck (4 copies of each of the 34 tile kinds),
+ * or the 144-tile Hong Kong deck when options.includeBonus is true.
+ * @param {{ includeBonus?: boolean }} [options]
+ * @returns {Array<{id: number, index: number, suit: string, value: number, code: string, label: string, glyph?: string}>}
  */
-function createDeck() {
-  const deck = new Array(TOTAL_TILES);
+function createDeck(options = {}) {
+  const includeBonus = Boolean(options && options.includeBonus);
+  const deck = new Array(includeBonus ? TOTAL_TILES_HK : TOTAL_TILES);
   for (let id = 0; id < TOTAL_TILES; id++) {
     const index = Math.floor(id / 4);
     const def = TILE_DEFS[index];
@@ -98,6 +148,21 @@ function createDeck() {
       code: def.code,
       label: def.label,
     };
+  }
+  if (includeBonus) {
+    for (let i = 0; i < BONUS_KIND_COUNT; i++) {
+      const def = BONUS_DEFS[i];
+      const id = TOTAL_TILES + i;
+      deck[id] = {
+        id,
+        index: def.index,
+        suit: def.suit,
+        value: def.value,
+        code: def.code,
+        label: def.label,
+        glyph: def.glyph,
+      };
+    }
   }
   return deck;
 }
@@ -131,16 +196,20 @@ function sortTiles(tiles) {
 
 /**
  * Builds a 34-element frequency array indexed by tile.index.
- * @param {Array<{index: number}>} tiles
+ * Bonus tiles (Flower/Season, index 34..41) are ignored.
+ * @param {Array<{index: number, suit?: string}>} tiles
  * @returns {number[]}
  */
 function countByIndex(tiles) {
   const counts = new Array(KIND_COUNT).fill(0);
   for (let i = 0; i < tiles.length; i++) {
-    const idx = tiles[i].index;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= KIND_COUNT) {
+    const tile = tiles[i];
+    if (isBonusTile(tile)) continue;
+    const idx = tile.index;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= KIND_COUNT + BONUS_KIND_COUNT) {
       throw new RangeError(`Invalid tile index: ${idx}`);
     }
+    if (idx >= KIND_COUNT) continue;
     counts[idx] += 1;
   }
   return counts;
@@ -148,12 +217,17 @@ function countByIndex(tiles) {
 
 module.exports = {
   TOTAL_TILES,
+  TOTAL_TILES_HK,
   KIND_COUNT,
+  BONUS_KIND_COUNT,
   TILE_DEFS,
+  BONUS_DEFS,
+  ALL_TILE_DEFS,
   createDeck,
   shuffle,
   sortTiles,
   countByIndex,
   isNumberedSuit,
   suitOfIndex,
+  isBonusTile,
 };

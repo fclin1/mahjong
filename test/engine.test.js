@@ -846,3 +846,280 @@ test('sweepExpiredRooms clears timers and deletes 30m empty lobbies and 2h idle 
   assert.equal(engine.getRoomCount(), 0);
   assert.equal(rt.pendingCount(), 0);
 });
+
+/**
+ * Build a 144-tile HK rigged deck where:
+ *   dealerSeat = 0 (first hand of HK match always starts at seat 0).
+ *   hands[0..3] are 13-element arrays of tile indices (0..41).
+ *   dealerDraw is index (0..41).
+ *   wallHeadIndices are served by wall.shift() in order.
+ *   wallTailIndices are served by wall.pop() in reverse order (last element popped first).
+ */
+function buildRiggedHkDeck({ hands, dealerDraw, wallHeadIndices = [], wallTailIndices = [] }) {
+  const full = createDeck({ includeBonus: true });
+  const buckets = Array.from({ length: 42 }, () => []);
+  for (const tile of full) {
+    buckets[tile.index].push(tile);
+  }
+  const take = (index) => {
+    const tile = buckets[index].shift();
+    assert.ok(tile, `Ran out of tiles for HK index ${index}`);
+    return tile;
+  };
+
+  const prefix = [];
+  for (let round = 0; round < 13; round += 1) {
+    for (let seat = 0; seat < 4; seat += 1) {
+      prefix.push(take(hands[seat][round]));
+    }
+  }
+  // Note: engine deals 13 each, replaces bonus tiles from tail, THEN draws dealer's 14th from head!
+  const dealerDrawTile = take(dealerDraw);
+  const head = wallHeadIndices.map(take);
+  const tail = wallTailIndices.map(take);
+
+  const rest = [];
+  for (let idx = 0; idx < 42; idx += 1) {
+    rest.push(...buckets[idx]);
+  }
+
+  const deck = [...prefix, dealerDrawTile, ...head, ...rest, ...tail];
+  assert.equal(deck.length, 144);
+  return deck;
+}
+
+test('HK setRoomConfig validates host/phase/bounds and keeps barebones default isolated', () => {
+  const rt = createFakeRuntime();
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min) => min,
+  });
+  const c = engine.createRoom({ socketId: 'h0', displayName: 'Alice' });
+  const j = engine.joinRoom({ socketId: 'p1', roomCode: c.roomCode, displayName: 'Bob' });
+  assert.equal(j.ok, true);
+  engine.addBot({ socketId: 'h0', seat: 2 });
+  engine.addBot({ socketId: 'h0', seat: 3 });
+
+  const r = engine.getRoom(c.roomCode);
+  assert.deepEqual(r.config, { variant: 'barebones-v1', minFan: 3, maxFan: 10 });
+  assert.equal(engine.buildSnapshotForSeat(r, 0).match.roundWind, null);
+  assert.equal(engine.buildSnapshotForSeat(r, 0).seats[0].score, null);
+
+  // Non-host rejected
+  assert.equal(engine.setRoomConfig({ socketId: 'p1', variant: 'hk-old-style' }).code, 'NOT_HOST');
+  // Invalid values rejected
+  assert.equal(engine.setRoomConfig({ socketId: 'h0', variant: 'unknown' }).code, 'INVALID_CONFIG');
+  assert.equal(engine.setRoomConfig({ socketId: 'h0', minFan: 6 }).code, 'INVALID_CONFIG');
+  assert.equal(engine.setRoomConfig({ socketId: 'h0', maxFan: 12 }).code, 'INVALID_CONFIG');
+
+  // Valid HK config
+  const cfgRes = engine.setRoomConfig({ socketId: 'h0', variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+  assert.equal(cfgRes.ok, true);
+  assert.deepEqual(cfgRes.config, { variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+
+  const snap = engine.buildSnapshotForSeat(r, 0);
+  assert.deepEqual(snap.config, { variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+  assert.equal(snap.match.roundWind, 'E');
+  assert.equal(snap.match.roundNumber, 1);
+  assert.equal(snap.seats[0].score, 500);
+  assert.equal(snap.seats[1].score, 500);
+
+  // Changing config after start rejected
+  assert.equal(engine.startGame({ socketId: 'h0' }).ok, true);
+  assert.equal(engine.setRoomConfig({ socketId: 'h0', minFan: 1 }).code, 'INVALID_PHASE');
+});
+
+test('HK auto-replaces Flowers/Seasons from wall tail on deal and handles wall emptying on replacement', () => {
+  const rt = createFakeRuntime();
+  // Seat 0 dealt Flower F1 (34) + Season S1 (38); tail[-1] is another bonus F2 (35), tail[-2] is 27, tail[-3] is 28.
+  const deck = buildRiggedHkDeck({
+    hands: [
+      [34, 38, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+      [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 0, 1, 2],
+      [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    ],
+    dealerDraw: 16,
+    wallTailIndices: [28, 27, 35],
+  });
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min) => min,
+    deckFactory: () => deck,
+  });
+
+  createFourHumanLobby(engine);
+  assert.equal(engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 }).ok, true);
+  const { room } = engine.startGame({ socketId: 's0' });
+
+  // Seat 0 gets 14 non-bonus tiles and 3 flowers (F1, S1, chained F2)
+  assert.equal(room.seats[0].hand.length, 14);
+  assert.equal(room.seats[0].hand.some((t) => t.index >= 34), false);
+  assert.deepEqual(room.seats[0].flowers.map((t) => t.index), [34, 38, 35]);
+
+  // Wall-empty edge case during bonus replacement on normal turn draw:
+  // Leave only a single bonus tile (S4 = 41) in wall, advance with no claim -> moves S4 to flowers & triggers exhaustive draw
+  const flowerOnly = createDeck({ includeBonus: true }).find((t) => t.index === 41);
+  room.wall = [flowerOnly];
+  const discardTile = room.seats[0].hand[0];
+  // Clear potential claims on seat 1..3 for clean pass-through
+  for (let i = 1; i < 4; i += 1) {
+    room.seats[i].hand = createDeck().filter((t) => t.index === 27 || t.index === 28 || t.index === 29 || t.index === 30).slice(0, 13);
+  }
+  const d = engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: discardTile.id });
+  assert.equal(d.ok, true);
+  assert.equal(room.phase, 'ROUND_END');
+  assert.equal(room.roundResult.type, 'draw');
+  assert.equal(room.seats[1].flowers.some((t) => t.index === 41), true);
+  assert.deepEqual(room.roundResult.hkScore.pointDeltas, [0, 0, 0, 0]);
+});
+
+test('HK minFan blocks sub-threshold wins, scores valid wins with zero-sum payouts, and handles dealer retention/rotation/South-4 matchComplete/newMatch', () => {
+  const rt = createFakeRuntime();
+  // Seat 1 holds 1m2m3m 4p5p6p 7s8s9s 1p2p3p 27 + non-matching flower F3 (36 -> no 無花) = 0 fan < minFan 3.
+  const chickenDeck = buildRiggedHkDeck({
+    hands: [
+      [27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32, 33, 33],
+      [36, 1, 2, 12, 13, 14, 24, 25, 26, 9, 10, 11, 27],
+      [3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 22, 23, 8],
+      [3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 22, 23, 7],
+    ],
+    dealerDraw: 17,
+    wallTailIndices: [0], // replaces flower 36 with 1m (0)
+  });
+  // High-fan dealer self-draw hand (Heavenly Hand / All Honors + etc.)
+  const dealerWinDeck = buildRiggedHkDeck({
+    hands: [
+      [27, 27, 27, 28, 28, 28, 29, 29, 29, 30, 30, 30, 31],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    ],
+    dealerDraw: 31,
+  });
+  // Non-dealer discard win hand (Earthly Hand / All Honors) on dealer's first discard
+  const nonDealerWinDeck = buildRiggedHkDeck({
+    hands: [
+      [31, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [27, 27, 27, 28, 28, 28, 29, 29, 29, 30, 30, 30, 31],
+      [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    ],
+    dealerDraw: 25,
+  });
+  // East-4 -> South-1 rotation deck (dealer is seat 3, non-dealer seat 0 wins)
+  const east4Deck = buildRiggedHkDeck({
+    hands: [
+      [27, 27, 27, 28, 28, 28, 29, 29, 29, 30, 30, 30, 31],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+      [31, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    ],
+    dealerDraw: 26,
+  });
+
+  const deckQueue = [chickenDeck, dealerWinDeck, nonDealerWinDeck, east4Deck, nonDealerWinDeck, dealerWinDeck];
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min) => min,
+    deckFactory: () => deckQueue.shift(),
+  });
+
+  createFourHumanLobby(engine);
+  assert.equal(engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 }).ok, true);
+  const { room } = engine.startGame({ socketId: 's0' });
+
+  // Seat 1 has flower F3 (not Seat South=2) and it's mid-round (discardCount > 1, not Earthly Hand):
+  // All-chows (1F) + Concealed (1F) = 2 fan < minFan 3!
+  assert.deepEqual(room.seats[1].flowers.map((t) => t.index), [36]);
+  room.discardCount = 2;
+  const east0 = room.seats[0].hand.find((t) => t.index === 27);
+  engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: east0.id });
+  const snap1 = engine.buildSnapshotForSeat(room, 1);
+  // canWin MUST be false (2 fan < minFan 3); also ensure direct action('win') is rejected
+  assert.equal(snap1.availableActions.canWin, false);
+  assert.equal(engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'win' }).ok, false);
+
+  // Deal dealer win hand directly via returnToLobby + startGame
+  room.phase = 'ROUND_END';
+  assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+  assert.equal(room.dealerSeat, 0);
+  assert.equal(room.roundWind, 0);
+  assert.equal(room.roundNumber, 1);
+  assert.equal(engine.buildSnapshotForSeat(room, 0).availableActions.canWin, true);
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+  assert.equal(room.phase, 'ROUND_END');
+  assert.equal(room.roundResult.hkScore.isLimit, true);
+  assert.equal(room.roundResult.hkScore.cappedFan, 10);
+  assert.equal(room.roundResult.hkScore.pointDeltas.reduce((a, b) => a + b, 0), 0);
+  assert.equal(room.roundResult.matchComplete, false);
+  // Dealer won -> retains seat 0 & East 1 on playAgain!
+  assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+  assert.equal(room.dealerSeat, 0);
+  assert.equal(room.roundWind, 0);
+  assert.equal(room.roundNumber, 1);
+
+  // Non-dealer (seat 1) wins in East-1 -> rotates to East-2, dealer 1
+  const redDragon1 = room.seats[0].hand.find((t) => t.index === 31);
+  engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: redDragon1.id });
+  assert.equal(engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+  assert.equal(room.roundResult.matchComplete, false);
+  assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+  assert.equal(room.dealerSeat, 1);
+  assert.equal(room.roundWind, 0);
+  assert.equal(room.roundNumber, 2);
+
+  // Jump to East-4 (dealer 3), non-dealer wins -> wraps to South-1, dealer 0
+  // Note: in east4Deck built for dealerSeat=0, hands[0] gets dealer's hand (seat 3 when dealerSeat=3!)
+  room.roundWind = 0;
+  room.roundNumber = 4;
+  room.dealerSeat = 3;
+  // Give seat 3 the Red Dragon to discard and seat 0 the All Honors wait directly
+  const allDeck = createDeck({ includeBonus: true });
+  const rdTile = allDeck.find((t) => t.index === 31);
+  const honorsHand = [27, 28, 29, 30]
+    .flatMap((idx) => allDeck.filter((t) => t.index === idx).slice(0, 3))
+    .concat([allDeck.filter((t) => t.index === 31)[1]]);
+  room.seats[0].hand = honorsHand;
+  room.seats[3].hand = [rdTile, ...allDeck.filter((t) => t.index < 13).slice(0, 13)];
+  room.activeSeat = 3;
+  room.discardCount = 0;
+  room.meldCount = 0;
+  engine.discard({ socketId: 's3', actionSeq: room.actionSeq, tileId: rdTile.id });
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+  assert.equal(room.roundResult.matchComplete, false);
+  assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+  assert.equal(room.dealerSeat, 0);
+  assert.equal(room.roundWind, 1);
+  assert.equal(room.roundNumber, 1);
+
+  // Jump to South-4 (roundWind=1, roundNumber=4) and have non-dealer (seat 1) win on dealer's first discard
+  room.roundWind = 1;
+  room.roundNumber = 4;
+  const redDragon = room.seats[0].hand.find((t) => t.index === 31);
+  engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: redDragon.id });
+  assert.equal(room.phase, 'CLAIM_WINDOW');
+  assert.equal(engine.buildSnapshotForSeat(room, 1).availableActions.canWin, true);
+  assert.equal(engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+  assert.equal(room.phase, 'ROUND_END');
+  assert.equal(room.roundResult.matchComplete, true);
+  assert.equal(room.roundResult.finalStandings.length, 4);
+  assert.equal(room.roundResult.finalStandings[0].rank, 1);
+  assert.equal(room.roundResult.hkScore.pointDeltas.reduce((a, b) => a + b, 0), 0);
+  assert.equal(engine.playAgain({ socketId: 's0' }).code, 'INVALID_PHASE');
+
+  // newMatch resets to East-1, dealer 0, 500 points each
+  assert.equal(engine.newMatch({ socketId: 's1' }).code, 'NOT_HOST');
+  assert.equal(engine.newMatch({ socketId: 's0' }).ok, true);
+  assert.equal(room.roundWind, 0);
+  assert.equal(room.roundNumber, 1);
+  assert.equal(room.dealerSeat, 0);
+  assert.equal(room.matchComplete, false);
+  assert.deepEqual(room.seats.map((s) => s.score), [500, 500, 500, 500]);
+});

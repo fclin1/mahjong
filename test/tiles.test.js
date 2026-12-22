@@ -4,14 +4,19 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   TOTAL_TILES,
+  TOTAL_TILES_HK,
   KIND_COUNT,
+  BONUS_KIND_COUNT,
   TILE_DEFS,
+  BONUS_DEFS,
+  ALL_TILE_DEFS,
   createDeck,
   shuffle,
   sortTiles,
   countByIndex,
   isNumberedSuit,
   suitOfIndex,
+  isBonusTile,
 } = require('../game/tiles');
 
 describe('game/tiles', () => {
@@ -128,5 +133,34 @@ describe('game/tiles', () => {
     assert.equal(counts[1], 1);
     assert.equal(counts[33], 1);
     assert.equal(counts.reduce((sum, n) => sum + n, 0), 4);
+  });
+
+  it('supports HK 144-tile bonus deck (Flowers and Seasons) while keeping defaults 136', () => {
+    assert.equal(BONUS_KIND_COUNT, 8);
+    assert.equal(TOTAL_TILES_HK, 144);
+    assert.equal(BONUS_DEFS.length, 8);
+    assert.equal(ALL_TILE_DEFS.length, 42);
+    assert.equal(Object.isFrozen(BONUS_DEFS), true);
+    assert.equal(Object.isFrozen(ALL_TILE_DEFS), true);
+
+    assert.deepEqual(BONUS_DEFS[0], { index: 34, suit: 'flower', value: 1, code: 'F1', label: 'F1', glyph: '梅' });
+    assert.deepEqual(BONUS_DEFS[3], { index: 37, suit: 'flower', value: 4, code: 'F4', label: 'F4', glyph: '竹' });
+    assert.deepEqual(BONUS_DEFS[4], { index: 38, suit: 'season', value: 1, code: 'S1', label: 'S1', glyph: '春' });
+    assert.deepEqual(BONUS_DEFS[7], { index: 41, suit: 'season', value: 4, code: 'S4', label: 'S4', glyph: '冬' });
+
+    const hkDeck = createDeck({ includeBonus: true });
+    assert.equal(hkDeck.length, 144);
+    assert.equal(hkDeck[135].id, 135);
+    assert.equal(isBonusTile(hkDeck[135]), false);
+    assert.deepEqual(hkDeck[136], { id: 136, index: 34, suit: 'flower', value: 1, code: 'F1', label: 'F1', glyph: '梅' });
+    assert.deepEqual(hkDeck[143], { id: 143, index: 41, suit: 'season', value: 4, code: 'S4', label: 'S4', glyph: '冬' });
+    assert.equal(isBonusTile(hkDeck[136]), true);
+    assert.equal(isBonusTile(hkDeck[143]), true);
+
+    // countByIndex keeps length 34 and ignores bonus tiles
+    const counts = countByIndex([hkDeck[0], hkDeck[136], hkDeck[140], hkDeck[143]]);
+    assert.equal(counts.length, 34);
+    assert.equal(counts[0], 1);
+    assert.equal(counts.reduce((sum, n) => sum + n, 0), 1);
   });
 });

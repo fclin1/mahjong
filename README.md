@@ -38,6 +38,11 @@ cloudflared tunnel --url http://localhost:3000
 
 Share the generated `https://*.trycloudflare.com` URL with your friends.
 
-## Adding Rule Variants
+## Game Variants & Adding Rules
 
-V1 implements barebones 136-tile Mahjong (`4 melds + 1 pair`, no scoring, flowers, special hands, or robbing the Kong). All win checks, `Chi`/`Pong`/`Kong` validators, `wallRemaining === 0` handling, and claim priority live in [`game/rules.js`](game/rules.js) so future rulesets (Hong Kong Old Style, Riichi, Taiwanese, scoring) can swap or wrap that module without rewriting the engine, server transport, or UI.
+In the lobby, the host can choose between two built-in variants:
+
+- **`barebones-v1` (default):** 136-tile standalone hands (`4 melds + 1 pair`, no scoring or flowers).
+- **`hk-old-style`:** 144-tile Hong Kong Old Style with Flowers & Seasons (`梅蘭菊竹` / `春夏秋冬`), East/South round progression, dealer retention, running point balances (starting at 500), configurable **Min Fan** (`0–5`, default `3`) and **Max Fan Limit** (`8 / 10 / 13`, default `10`), full-shooter payouts, and an in-match Scoring Guide served from `GET /api/guide/hk-old-style`.
+
+Win checks, `Chi`/`Pong`/`Kong` validators, `wallRemaining === 0` handling, and claim priority live in [`game/rules.js`](game/rules.js), and Hong Kong scoring/payouts/guide data live in [`game/hkScoring.js`](game/hkScoring.js) so future variants (Riichi, Taiwanese, custom scoring) can plug into the same engine, transport, and UI.

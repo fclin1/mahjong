@@ -1,8 +1,13 @@
 'use strict';
 
-const { KIND_COUNT, countByIndex, isNumberedSuit } = require('./tiles');
+const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile } = require('./tiles');
+const { isThirteenOrphans, evaluateHkHand } = require('./hkScoring');
 
 const RULES_ID = 'barebones-v1';
+const VALID_VARIANTS = Object.freeze(['barebones-v1', 'hk-old-style']);
+const DEFAULT_HK_CONFIG = Object.freeze({ variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+const HK_MIN_FAN_OPTIONS = Object.freeze([0, 1, 2, 3, 4, 5]);
+const HK_MAX_FAN_OPTIONS = Object.freeze([8, 10, 13]);
 
 const PRIORITY = Object.freeze({
   pass: 0,
@@ -48,20 +53,25 @@ function canFormMelds(counts, remainingMelds, startIdx) {
 }
 
 /**
- * Checks whether closedCounts + openMeldsCount forms a standard 4-melds + 1-pair hand.
- * Sequences are permitted only within wan (0..8), tong (9..17), and suo (18..26).
- * Special hands such as Seven Pairs are rejected in barebones-v1.
+ * Checks whether closedCounts + openMeldsCount forms a valid winning hand.
+ * In barebones-v1: 4 melds + 1 pair (sequences only within 0..8, 9..17, 18..26).
+ * In hk-old-style: 4 melds + 1 pair OR Thirteen Orphans.
  *
  * @param {number[]} closedCounts - Length-34 array of tile counts (not mutated).
  * @param {number} openMeldsCount - Number of locked open/concealed melds (0..4).
+ * @param {{ variant?: string }} [ctx]
  * @returns {boolean}
  */
-function isWinningHand(closedCounts, openMeldsCount) {
+function isWinningHand(closedCounts, openMeldsCount, ctx) {
   if (!Array.isArray(closedCounts) || closedCounts.length !== KIND_COUNT) {
     return false;
   }
   if (!Number.isInteger(openMeldsCount) || openMeldsCount < 0 || openMeldsCount > 4) {
     return false;
+  }
+
+  if (ctx && ctx.variant === 'hk-old-style' && isThirteenOrphans(closedCounts, openMeldsCount)) {
+    return true;
   }
 
   const neededMelds = 4 - openMeldsCount;
@@ -92,7 +102,9 @@ function isWinningHand(closedCounts, openMeldsCount) {
 function groupTileIdsByIndex(handTiles) {
   const byIndex = Array.from({ length: KIND_COUNT }, () => []);
   for (let i = 0; i < handTiles.length; i++) {
-    byIndex[handTiles[i].index].push(handTiles[i].id);
+    const tile = handTiles[i];
+    if (isBonusTile(tile) || tile.index < 0 || tile.index >= KIND_COUNT) continue;
+    byIndex[tile.index].push(tile.id);
   }
   for (let i = 0; i < KIND_COUNT; i++) {
     if (byIndex[i].length > 1) {
@@ -105,31 +117,54 @@ function groupTileIdsByIndex(handTiles) {
 /**
  * Evaluates all legal claims a non-discarder seat can make on a discarded tile.
  * On the final river-bottom discard (wallRemaining === 0), only Win is allowed.
+ * In hk-old-style, canWin also requires meeting ctx.minFan.
  *
  * @param {object} params
  * @param {number} params.seat
  * @param {number} params.discarder
- * @param {{id: number, index: number}} params.tile
- * @param {Array<{id: number, index: number}>} params.handTiles
+ * @param {{id: number, index: number, suit?: string}} params.tile
+ * @param {Array<{id: number, index: number, suit?: string}>} params.handTiles
  * @param {Array<object>} [params.openMelds]
  * @param {number} params.wallRemaining
+ * @param {object} [params.ctx]
  * @returns {{ canWin: boolean, kongOption: object|null, canPong: boolean, chiOptions: Array<{tileIds: number[], indices: number[]}> }}
  */
-function getDiscardClaims({ seat, discarder, tile, handTiles, openMelds = [], wallRemaining }) {
-  if (seat === discarder) {
+function getDiscardClaims({ seat, discarder, tile, handTiles, openMelds = [], wallRemaining, ctx }) {
+  if (seat === discarder || !tile || isBonusTile(tile)) {
     return { canWin: false, kongOption: null, canPong: false, chiOptions: [] };
   }
 
-  const counts = countByIndex(handTiles);
+  const playableHand = handTiles.filter((t) => !isBonusTile(t));
+  const counts = countByIndex(playableHand);
   const countsWithTile = counts.slice();
   countsWithTile[tile.index] += 1;
 
-  const canWin = isWinningHand(countsWithTile, openMelds.length);
+  let canWin = isWinningHand(countsWithTile, openMelds.length, ctx);
+  if (canWin && ctx && ctx.variant === 'hk-old-style') {
+    const minFan = Number.isInteger(ctx.minFan) ? ctx.minFan : DEFAULT_HK_CONFIG.minFan;
+    const maxFan = Number.isInteger(ctx.maxFan) ? ctx.maxFan : DEFAULT_HK_CONFIG.maxFan;
+    const hkRes = evaluateHkHand({
+      closedTiles: playableHand,
+      openMelds,
+      winningTile: tile,
+      flowers: ctx.flowers || [],
+      winType: 'discard_win',
+      seatWind: ctx.seatWind,
+      roundWind: ctx.roundWind,
+      isLastTile: wallRemaining <= 0,
+      isKongReplacement: false,
+      isFirstTurn: Boolean(ctx.isFirstTurn),
+      isDealer: Boolean(ctx.isDealer),
+      maxFan,
+    });
+    canWin = hkRes.valid && hkRes.rawFan >= minFan;
+  }
+
   if (wallRemaining <= 0) {
     return { canWin, kongOption: null, canPong: false, chiOptions: [] };
   }
 
-  const byIndex = groupTileIdsByIndex(handTiles);
+  const byIndex = groupTileIdsByIndex(playableHand);
   const matchIds = byIndex[tile.index];
 
   const kongOption = matchIds.length === 3
@@ -162,20 +197,44 @@ function getDiscardClaims({ seat, discarder, tile, handTiles, openMelds = [], wa
 /**
  * Evaluates all legal self-turn actions (self-draw Win, concealed Kong, added Kong).
  * All Kong declarations are disabled when wallRemaining === 0.
+ * Bonus tiles are ignored if present in handTiles.
+ * In hk-old-style, canWin also requires meeting ctx.minFan.
  *
  * @param {object} params
- * @param {Array<{id: number, index: number}>} params.handTiles
+ * @param {Array<{id: number, index: number, suit?: string}>} params.handTiles
  * @param {Array<{type: string, index?: number, tiles?: Array<{index: number}>}>} [params.openMelds]
  * @param {number} params.wallRemaining
+ * @param {object} [params.ctx]
  * @returns {{ canWin: boolean, kongOptions: Array<{kind: 'concealed'|'added', index: number, tileIds: number[]}> }}
  */
-function getSelfActions({ handTiles, openMelds = [], wallRemaining }) {
-  const counts = countByIndex(handTiles);
-  const canWin = isWinningHand(counts, openMelds.length);
+function getSelfActions({ handTiles, openMelds = [], wallRemaining, ctx }) {
+  const playableHand = handTiles.filter((t) => !isBonusTile(t));
+  const counts = countByIndex(playableHand);
+  let canWin = isWinningHand(counts, openMelds.length, ctx);
+  if (canWin && ctx && ctx.variant === 'hk-old-style') {
+    const minFan = Number.isInteger(ctx.minFan) ? ctx.minFan : DEFAULT_HK_CONFIG.minFan;
+    const maxFan = Number.isInteger(ctx.maxFan) ? ctx.maxFan : DEFAULT_HK_CONFIG.maxFan;
+    const hkRes = evaluateHkHand({
+      closedTiles: playableHand,
+      openMelds,
+      winningTile: ctx.winningTile || null,
+      flowers: ctx.flowers || [],
+      winType: 'self_draw',
+      seatWind: ctx.seatWind,
+      roundWind: ctx.roundWind,
+      isLastTile: wallRemaining <= 0,
+      isKongReplacement: Boolean(ctx.isKongReplacement),
+      isFirstTurn: Boolean(ctx.isFirstTurn),
+      isDealer: Boolean(ctx.isDealer),
+      maxFan,
+    });
+    canWin = hkRes.valid && hkRes.rawFan >= minFan;
+  }
+
   const kongOptions = [];
 
   if (wallRemaining > 0) {
-    const byIndex = groupTileIdsByIndex(handTiles);
+    const byIndex = groupTileIdsByIndex(playableHand);
 
     for (let index = 0; index < KIND_COUNT; index++) {
       if (byIndex[index].length === 4) {
@@ -235,6 +294,10 @@ function compareClaims(a, b, discarder) {
 
 module.exports = {
   RULES_ID,
+  VALID_VARIANTS,
+  DEFAULT_HK_CONFIG,
+  HK_MIN_FAN_OPTIONS,
+  HK_MAX_FAN_OPTIONS,
   PRIORITY,
   isWinningHand,
   getDiscardClaims,

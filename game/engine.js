@@ -1,8 +1,30 @@
 'use strict';
 
 const crypto = require('crypto');
-const { createDeck, shuffle, sortTiles, TOTAL_TILES, KIND_COUNT } = require('./tiles');
-const { RULES_ID, getDiscardClaims, getSelfActions, compareClaims } = require('./rules');
+const {
+  createDeck,
+  shuffle,
+  sortTiles,
+  TOTAL_TILES,
+  TOTAL_TILES_HK,
+  KIND_COUNT,
+  isBonusTile,
+} = require('./tiles');
+const {
+  RULES_ID,
+  VALID_VARIANTS,
+  DEFAULT_HK_CONFIG,
+  HK_MIN_FAN_OPTIONS,
+  HK_MAX_FAN_OPTIONS,
+  getDiscardClaims,
+  getSelfActions,
+  compareClaims,
+} = require('./rules');
+const {
+  STARTING_POINTS,
+  evaluateHkHand,
+  computeRoundPayout,
+} = require('./hkScoring');
 const { chooseSelfAction, chooseClaim, chooseDiscard } = require('./bot');
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -18,6 +40,13 @@ const DISPLAY_NAME_MIN = 1;
 const DISPLAY_NAME_MAX = 20;
 const MAX_CODE_ATTEMPTS = 1000;
 
+const ROUND_WIND_LABELS = Object.freeze(['E', 'S']);
+const DEFAULT_ROOM_CONFIG = Object.freeze({
+  variant: RULES_ID,
+  minFan: DEFAULT_HK_CONFIG.minFan,
+  maxFan: DEFAULT_HK_CONFIG.maxFan,
+});
+
 const EVENT_LABELS = Object.freeze({
   pong: 'PONG',
   chi: 'CHI',
@@ -27,13 +56,16 @@ const EVENT_LABELS = Object.freeze({
 
 const DEFAULT_BOT_NAMES = Object.freeze(['Bot 1', 'Bot 2', 'Bot 3', 'Bot 4']);
 const VALID_ACTION_TYPES = new Set(['win', 'kong', 'pong', 'chi', 'pass']);
+const VALID_VARIANT_SET = new Set(VALID_VARIANTS);
+const VALID_MIN_FAN_SET = new Set(HK_MIN_FAN_OPTIONS);
+const VALID_MAX_FAN_SET = new Set(HK_MAX_FAN_OPTIONS);
 
 function err(code, message) {
   return { ok: false, code, message };
 }
 
 function cloneTile(tile) {
-  return {
+  const copy = {
     id: tile.id,
     index: tile.index,
     suit: tile.suit,
@@ -41,6 +73,8 @@ function cloneTile(tile) {
     code: tile.code,
     label: tile.label,
   };
+  if (tile.glyph !== undefined) copy.glyph = tile.glyph;
+  return copy;
 }
 
 function cloneKongOption(opt) {
@@ -68,8 +102,25 @@ function cloneMeld(meld) {
   return copy;
 }
 
-function cloneRoundResult(result) {
+function cloneHkScore(hkScore) {
   return {
+    rawFan: hkScore.rawFan,
+    cappedFan: hkScore.cappedFan,
+    isLimit: hkScore.isLimit,
+    minFan: hkScore.minFan,
+    maxFan: hkScore.maxFan,
+    breakdown: hkScore.breakdown.map((entry) => ({ ...entry })),
+    pointDeltas: hkScore.pointDeltas.slice(),
+    updatedScores: hkScore.updatedScores.slice(),
+  };
+}
+
+function cloneFinalStandings(standings) {
+  return standings.map((row) => ({ ...row }));
+}
+
+function cloneRoundResult(result) {
+  const copy = {
     type: result.type,
     winnerSeat: result.winnerSeat,
     discarderSeat: result.discarderSeat,
@@ -77,6 +128,16 @@ function cloneRoundResult(result) {
     winningHand: result.winningHand ? result.winningHand.map(cloneTile) : null,
     winningMelds: result.winningMelds ? result.winningMelds.map(cloneMeld) : null,
   };
+  if (result.hkScore !== undefined) {
+    copy.hkScore = result.hkScore ? cloneHkScore(result.hkScore) : null;
+  }
+  if (result.matchComplete !== undefined) {
+    copy.matchComplete = Boolean(result.matchComplete);
+  }
+  if (result.finalStandings !== undefined) {
+    copy.finalStandings = result.finalStandings ? cloneFinalStandings(result.finalStandings) : null;
+  }
+  return copy;
 }
 
 function normalizeDisplayName(raw) {
@@ -99,6 +160,14 @@ function normalizeRoomCode(raw) {
 
 function isValidSeat(seat) {
   return Number.isInteger(seat) && seat >= 0 && seat <= 3;
+}
+
+function isHkRoom(room) {
+  return room.config.variant === 'hk-old-style';
+}
+
+function seatWindOf(room, seatIndex) {
+  return (seatIndex - room.dealerSeat + 4) % 4;
 }
 
 function sameIdSet(a, b) {
@@ -140,7 +209,7 @@ function hasAnyClaim(claims) {
  * @param {(handle: any) => void} [options.clearTimeout]
  * @param {(min: number, max: number) => number} [options.randInt] - half-open [min, max)
  * @param {() => string} [options.generateToken]
- * @param {() => Array<object>} [options.deckFactory]
+ * @param {(config?: object) => Array<object>} [options.deckFactory]
  * @param {(room: object) => void} [options.onStateChange] - called on async timer-driven transitions
  */
 function createEngine(options = {}) {
@@ -149,7 +218,9 @@ function createEngine(options = {}) {
   const cancelTimeout = options.clearTimeout || ((handle) => clearTimeout(handle));
   const randInt = options.randInt || ((min, max) => crypto.randomInt(min, max));
   const generateToken = options.generateToken || (() => crypto.randomBytes(16).toString('hex'));
-  const deckFactory = options.deckFactory || (() => shuffle(createDeck(), randInt));
+  const deckFactory =
+    options.deckFactory ||
+    ((cfg) => shuffle(createDeck({ includeBonus: Boolean(cfg && cfg.variant === 'hk-old-style') }), randInt));
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
 
   /** @type {Map<string, object>} */
@@ -246,15 +317,35 @@ function createEngine(options = {}) {
     for (const s of room.seats) {
       if (!s) continue;
       for (const tile of s.discards) {
-        counts[tile.index] += 1;
+        if (tile.index < KIND_COUNT) counts[tile.index] += 1;
       }
       for (const meld of s.openMelds) {
         for (const tile of meld.tiles) {
-          counts[tile.index] += 1;
+          if (tile.index < KIND_COUNT) counts[tile.index] += 1;
         }
       }
     }
     return counts;
+  }
+
+  function buildRulesContext(room, seatIndex, extras = {}) {
+    if (!isHkRoom(room)) {
+      return { variant: 'barebones-v1' };
+    }
+    const seat = room.seats[seatIndex];
+    return {
+      variant: 'hk-old-style',
+      minFan: room.config.minFan,
+      maxFan: room.config.maxFan,
+      flowers: seat ? seat.flowers.slice() : [],
+      winType: extras.winType || 'self_draw',
+      seatWind: seatWindOf(room, seatIndex),
+      roundWind: room.roundWind,
+      isLastTile: extras.isLastTile !== undefined ? Boolean(extras.isLastTile) : room.wall.length === 0,
+      isKongReplacement: Boolean(extras.isKongReplacement),
+      isFirstTurn: Boolean(extras.isFirstTurn),
+      isDealer: seatIndex === room.dealerSeat,
+    };
   }
 
   function removeTileFromHandById(seat, tileId) {
@@ -288,30 +379,169 @@ function createEngine(options = {}) {
     return null;
   }
 
-  function drawTailReplacement(room, seat) {
-    const replacement = room.wall.pop();
-    if (!replacement) return null;
-    seat.hand = sortTiles([...seat.hand, replacement]);
-    seat.drawnTileId = replacement.id;
-    return replacement;
+  /**
+   * Draw one non-bonus playable tile. Initial draw comes from head (or tail if fromTail=true).
+   * In hk-old-style, any Flower/Season drawn is moved to seat.flowers and immediately replaced
+   * from wall tail until a non-bonus tile is drawn or the wall empties (returns null).
+   */
+  function drawPlayableTile(room, seat, fromTail = false) {
+    let takeFromTail = Boolean(fromTail);
+    while (room.wall.length > 0) {
+      const tile = takeFromTail ? room.wall.pop() : room.wall.shift();
+      if (isHkRoom(room) && isBonusTile(tile)) {
+        seat.flowers.push(tile);
+        takeFromTail = true;
+        continue;
+      }
+      return tile;
+    }
+    return null;
   }
 
-  function drawHeadTile(room, seat) {
-    const tile = room.wall.shift();
+  function drawIntoHand(room, seat, fromTail) {
+    const tile = drawPlayableTile(room, seat, fromTail);
     if (!tile) return null;
     seat.hand = sortTiles([...seat.hand, tile]);
     seat.drawnTileId = tile.id;
     return tile;
   }
 
+  function buildFinalStandings(room) {
+    const rows = room.seats.map((s) => ({
+      seat: s.seat,
+      name: s.name,
+      isBot: s.isBot,
+      seatWind: seatWindOf(room, s.seat),
+      score: s.score,
+    }));
+    rows.sort((a, b) => (b.score - a.score) || (a.seat - b.seat));
+    let lastScore = null;
+    let lastRank = 0;
+    return rows.map((row, idx) => {
+      const rank = idx > 0 && row.score === lastScore ? lastRank : idx + 1;
+      lastScore = row.score;
+      lastRank = rank;
+      return { ...row, rank };
+    });
+  }
+
+  function finishExhaustiveDraw(room) {
+    clearRoomTimers(room);
+    room.claimState = null;
+    room.isKongReplacement = false;
+    room.phase = 'ROUND_END';
+
+    const result = {
+      type: 'draw',
+      winnerSeat: null,
+      discarderSeat: null,
+      winningTile: null,
+      winningHand: null,
+      winningMelds: null,
+    };
+
+    if (isHkRoom(room)) {
+      const pointDeltas = computeRoundPayout({
+        winnerSeat: null,
+        discarderSeat: null,
+        winType: 'draw',
+        cappedFan: 0,
+      });
+      const updatedScores = room.seats.map((s) => s.score);
+      result.hkScore = {
+        rawFan: 0,
+        cappedFan: 0,
+        isLimit: false,
+        minFan: room.config.minFan,
+        maxFan: room.config.maxFan,
+        breakdown: [],
+        pointDeltas,
+        updatedScores,
+      };
+      result.matchComplete = false;
+      result.finalStandings = null;
+      // Exhaustive draw retains dealer seat & round.
+      room.advanceOnPlayAgain = false;
+    }
+
+    room.roundResult = result;
+    room.actionSeq += 1;
+    touchActivity(room);
+  }
+
+  function applyHkWinResult(room, result, { winnerSeat, discarderSeat, winType, winningTile, closedTiles, openMelds, isFirstTurn, isKongReplacement, isLastTile }) {
+    const winner = room.seats[winnerSeat];
+    const evalResult = evaluateHkHand({
+      closedTiles,
+      openMelds,
+      winningTile,
+      flowers: winner.flowers,
+      winType,
+      seatWind: seatWindOf(room, winnerSeat),
+      roundWind: room.roundWind,
+      isLastTile,
+      isKongReplacement,
+      isFirstTurn,
+      isDealer: winnerSeat === room.dealerSeat,
+      maxFan: room.config.maxFan,
+    });
+
+    const pointDeltas = computeRoundPayout({
+      winnerSeat,
+      discarderSeat,
+      winType,
+      cappedFan: evalResult.cappedFan,
+    });
+
+    for (let i = 0; i < 4; i += 1) {
+      room.seats[i].score += pointDeltas[i];
+    }
+    const updatedScores = room.seats.map((s) => s.score);
+
+    result.hkScore = {
+      rawFan: evalResult.rawFan,
+      cappedFan: evalResult.cappedFan,
+      isLimit: evalResult.isLimit,
+      minFan: room.config.minFan,
+      maxFan: room.config.maxFan,
+      breakdown: evalResult.breakdown,
+      pointDeltas,
+      updatedScores,
+    };
+
+    const dealerWon = winnerSeat === room.dealerSeat;
+    if (dealerWon) {
+      room.advanceOnPlayAgain = false;
+      room.matchComplete = false;
+      result.matchComplete = false;
+      result.finalStandings = null;
+    } else if (room.roundWind === 1 && room.roundNumber === 4) {
+      room.advanceOnPlayAgain = false;
+      room.matchComplete = true;
+      result.matchComplete = true;
+      result.finalStandings = buildFinalStandings(room);
+    } else {
+      room.advanceOnPlayAgain = true;
+      room.matchComplete = false;
+      result.matchComplete = false;
+      result.finalStandings = null;
+    }
+  }
+
   function finishSelfDrawWin(room, seat) {
     const winningTile =
       seat.hand.find((t) => t.id === seat.drawnTileId) ||
       seat.hand[seat.hand.length - 1];
+    const isHeavenly = room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat;
+    const isLastTile = room.wall.length === 0;
+    const wasKongReplacement = room.isKongReplacement;
+
     clearRoomTimers(room);
     room.claimState = null;
+    room.isKongReplacement = false;
     room.phase = 'ROUND_END';
-    room.roundResult = {
+
+    const result = {
       type: 'self_draw',
       winnerSeat: seat.seat,
       discarderSeat: null,
@@ -319,6 +549,22 @@ function createEngine(options = {}) {
       winningHand: sortTiles(seat.hand).map(cloneTile),
       winningMelds: seat.openMelds.map(cloneMeld),
     };
+
+    if (isHkRoom(room)) {
+      applyHkWinResult(room, result, {
+        winnerSeat: seat.seat,
+        discarderSeat: null,
+        winType: 'self_draw',
+        winningTile,
+        closedTiles: seat.hand,
+        openMelds: seat.openMelds,
+        isFirstTurn: isHeavenly,
+        isKongReplacement: wasKongReplacement,
+        isLastTile,
+      });
+    }
+
+    room.roundResult = result;
     recordEvent(room, 'win', seat.seat);
     room.actionSeq += 1;
     touchActivity(room);
@@ -356,10 +602,18 @@ function createEngine(options = {}) {
       return err('INVALID_ACTION', 'Unsupported Kong kind.');
     }
 
+    room.meldCount += 1;
     seat.drawnTileId = null;
     clearRoomTimers(room);
-    drawTailReplacement(room, seat);
     recordEvent(room, 'kong', seat.seat);
+
+    const replacement = drawIntoHand(room, seat, true);
+    if (!replacement) {
+      finishExhaustiveDraw(room);
+      return { ok: true };
+    }
+
+    room.isKongReplacement = true;
     room.actionSeq += 1;
     touchActivity(room);
     scheduleBotTurnIfNeeded(room);
@@ -375,14 +629,26 @@ function createEngine(options = {}) {
     seat.drawnTileId = null;
     seat.discards.push(tile);
     room.lastDiscard = { seat: seat.seat, tile };
+    room.isKongReplacement = false;
+    room.discardCount += 1;
 
     clearRoomTimers(room);
+
+    const isDealerFirstDiscard =
+      room.discardCount === 1 && room.meldCount === 0 && seat.seat === room.dealerSeat;
+    const isLastTile = room.wall.length === 0;
 
     const eligible = new Map();
     for (let i = 0; i < 4; i += 1) {
       if (i === seat.seat) continue;
       const other = room.seats[i];
       if (!other) continue;
+      const ctx = buildRulesContext(room, i, {
+        winType: 'discard_win',
+        isLastTile,
+        isKongReplacement: false,
+        isFirstTurn: isDealerFirstDiscard,
+      });
       const claims = getDiscardClaims({
         seat: i,
         discarder: seat.seat,
@@ -390,6 +656,7 @@ function createEngine(options = {}) {
         handTiles: other.hand,
         openMelds: other.openMelds,
         wallRemaining: room.wall.length,
+        ctx,
       });
       if (hasAnyClaim(claims)) {
         eligible.set(i, claims);
@@ -409,6 +676,8 @@ function createEngine(options = {}) {
       eligible,
       submitted: new Map(),
       deadlineMs,
+      isDealerFirstDiscard,
+      isLastTile,
     };
     room.actionSeq += 1;
     touchActivity(room);
@@ -429,26 +698,21 @@ function createEngine(options = {}) {
   function advanceAfterNoClaim(room, discarderSeat) {
     clearRoomTimers(room);
     room.claimState = null;
+    room.isKongReplacement = false;
 
     if (room.wall.length === 0) {
-      room.phase = 'ROUND_END';
-      room.roundResult = {
-        type: 'draw',
-        winnerSeat: null,
-        discarderSeat: null,
-        winningTile: null,
-        winningHand: null,
-        winningMelds: null,
-      };
-      room.actionSeq += 1;
-      touchActivity(room);
+      finishExhaustiveDraw(room);
       return;
     }
 
     const nextSeatIdx = (discarderSeat + 1) % 4;
     const nextSeat = room.seats[nextSeatIdx];
     room.activeSeat = nextSeatIdx;
-    drawHeadTile(room, nextSeat);
+    const drawn = drawIntoHand(room, nextSeat, false);
+    if (!drawn) {
+      finishExhaustiveDraw(room);
+      return;
+    }
     room.phase = 'AWAIT_DISCARD';
     room.actionSeq += 1;
     touchActivity(room);
@@ -515,20 +779,40 @@ function createEngine(options = {}) {
     const discarder = room.seats[discarderSeatIdx];
     const claimant = room.seats[best.seat];
     const discardedTile = claimState.tile;
+    const wasEarthly = Boolean(claimState.isDealerFirstDiscard && best.seat !== room.dealerSeat);
+    const wasLastTile = Boolean(claimState.isLastTile);
 
     clearRoomTimers(room);
     room.claimState = null;
 
     if (best.type === 'win') {
+      room.isKongReplacement = false;
       room.phase = 'ROUND_END';
-      room.roundResult = {
+      const winningHand = sortTiles([...claimant.hand, discardedTile]);
+      const result = {
         type: 'discard_win',
         winnerSeat: best.seat,
         discarderSeat: discarderSeatIdx,
         winningTile: cloneTile(discardedTile),
-        winningHand: sortTiles([...claimant.hand, discardedTile]).map(cloneTile),
+        winningHand: winningHand.map(cloneTile),
         winningMelds: claimant.openMelds.map(cloneMeld),
       };
+
+      if (isHkRoom(room)) {
+        applyHkWinResult(room, result, {
+          winnerSeat: best.seat,
+          discarderSeat: discarderSeatIdx,
+          winType: 'discard_win',
+          winningTile: discardedTile,
+          closedTiles: winningHand,
+          openMelds: claimant.openMelds,
+          isFirstTurn: wasEarthly,
+          isKongReplacement: false,
+          isLastTile: wasLastTile,
+        });
+      }
+
+      room.roundResult = result;
       recordEvent(room, 'win', best.seat);
       room.actionSeq += 1;
       touchActivity(room);
@@ -537,6 +821,7 @@ function createEngine(options = {}) {
 
     removeDiscardById(discarder, discardedTile.id);
     room.lastDiscard = null;
+    room.meldCount += 1;
 
     if (best.type === 'kong') {
       const removed = removeTilesFromHandByIds(claimant, best.choice.tileIds);
@@ -547,8 +832,15 @@ function createEngine(options = {}) {
         tiles: sortTiles([...removed, discardedTile]),
       });
       room.activeSeat = best.seat;
-      drawTailReplacement(room, claimant);
       recordEvent(room, 'kong', best.seat);
+
+      const replacement = drawIntoHand(room, claimant, true);
+      if (!replacement) {
+        finishExhaustiveDraw(room);
+        return;
+      }
+
+      room.isKongReplacement = true;
       room.phase = 'AWAIT_DISCARD';
       room.actionSeq += 1;
       touchActivity(room);
@@ -568,6 +860,7 @@ function createEngine(options = {}) {
         tiles: sortTiles([...removed, discardedTile]),
       });
       claimant.drawnTileId = null;
+      room.isKongReplacement = false;
       room.activeSeat = best.seat;
       recordEvent(room, 'pong', best.seat);
       room.phase = 'AWAIT_DISCARD';
@@ -585,6 +878,7 @@ function createEngine(options = {}) {
         tiles: sortTiles([...removed, discardedTile]),
       });
       claimant.drawnTileId = null;
+      room.isKongReplacement = false;
       room.activeSeat = best.seat;
       recordEvent(room, 'chi', best.seat);
       room.phase = 'AWAIT_DISCARD';
@@ -622,11 +916,18 @@ function createEngine(options = {}) {
       const claims = room.claimState.eligible.get(seatIdx);
       if (!claims || room.claimState.submitted.has(seatIdx)) return;
 
+      const ctx = buildRulesContext(room, seatIdx, {
+        winType: 'discard_win',
+        isLastTile: room.claimState.isLastTile,
+        isFirstTurn: Boolean(room.claimState.isDealerFirstDiscard && seatIdx !== room.dealerSeat),
+      });
       const decision = chooseClaim({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         claims,
         discardedTile: room.claimState.tile,
+        visibleCounts: computeVisibleCounts(room),
+        ctx,
       });
       const validated = validateAndNormalizeClaimDecision(claims, decision);
       room.claimState.submitted.set(seatIdx, validated);
@@ -687,15 +988,24 @@ function createEngine(options = {}) {
       const seat = room.seats[room.activeSeat];
       if (!seat || !seat.isBot) return;
 
+      const ctx = buildRulesContext(room, seat.seat, {
+        winType: 'self_draw',
+        isLastTile: room.wall.length === 0,
+        isKongReplacement: room.isKongReplacement,
+        isFirstTurn:
+          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat,
+      });
       const selfActions = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         wallRemaining: room.wall.length,
+        ctx,
       });
       const selfChoice = chooseSelfAction({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         selfActions,
+        ctx,
       });
 
       if (selfChoice && selfChoice.type === 'win' && selfActions.canWin) {
@@ -722,6 +1032,7 @@ function createEngine(options = {}) {
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         visibleCounts,
+        ctx,
       });
       if (!seat.hand.some((t) => t.id === tileId)) {
         tileId = seat.hand[seat.hand.length - 1].id;
@@ -743,26 +1054,53 @@ function createEngine(options = {}) {
     return null;
   }
 
-  function startNewRound(room) {
+  function startNewRound(room, { isNewMatch = false } = {}) {
     clearRoomTimers(room);
-    const deck = deckFactory();
-    if (!Array.isArray(deck) || deck.length !== TOTAL_TILES) {
-      return err('INVALID_STATE', 'Deck must contain exactly 136 tiles.');
+    const hk = isHkRoom(room);
+    const expectedLen = hk ? TOTAL_TILES_HK : TOTAL_TILES;
+    const deck = deckFactory({ ...room.config });
+    if (!Array.isArray(deck) || deck.length !== expectedLen) {
+      return err('INVALID_STATE', `Deck must contain exactly ${expectedLen} tiles.`);
     }
 
     room.wall = deck.map(cloneTile);
-    room.dealerSeat = randInt(0, 4);
+    if (hk) {
+      if (isNewMatch) {
+        room.dealerSeat = 0;
+        room.roundWind = 0;
+        room.roundNumber = 1;
+        room.matchComplete = false;
+        room.advanceOnPlayAgain = false;
+        for (const s of room.seats) {
+          s.score = STARTING_POINTS;
+        }
+      }
+    } else {
+      room.dealerSeat = randInt(0, 4);
+      room.roundWind = 0;
+      room.roundNumber = 1;
+      room.matchComplete = false;
+      room.advanceOnPlayAgain = false;
+      for (const s of room.seats) {
+        s.score = null;
+      }
+    }
+
     room.activeSeat = room.dealerSeat;
     room.lastDiscard = null;
     room.lastEvent = null;
     room.claimState = null;
     room.roundResult = null;
+    room.isKongReplacement = false;
+    room.discardCount = 0;
+    room.meldCount = 0;
 
     for (const s of room.seats) {
       s.hand = [];
       s.drawnTileId = null;
       s.openMelds = [];
       s.discards = [];
+      s.flowers = [];
     }
 
     for (let i = 0; i < 13; i += 1) {
@@ -773,12 +1111,42 @@ function createEngine(options = {}) {
       }
     }
 
+    if (hk) {
+      // Replace any bonus tiles in each initial 13-tile hand starting from dealer.
+      for (let offset = 0; offset < 4; offset += 1) {
+        const seat = room.seats[(room.dealerSeat + offset) % 4];
+        const kept = [];
+        let bonusCount = 0;
+        for (const tile of seat.hand) {
+          if (isBonusTile(tile)) {
+            seat.flowers.push(tile);
+            bonusCount += 1;
+          } else {
+            kept.push(tile);
+          }
+        }
+        seat.hand = kept;
+        for (let b = 0; b < bonusCount; b += 1) {
+          const rep = drawPlayableTile(room, seat, true);
+          if (!rep) {
+            finishExhaustiveDraw(room);
+            return { ok: true };
+          }
+          seat.hand.push(rep);
+        }
+      }
+    }
+
     for (const s of room.seats) {
       s.hand = sortTiles(s.hand);
     }
 
     const dealer = room.seats[room.dealerSeat];
-    drawHeadTile(room, dealer);
+    const drawn = drawIntoHand(room, dealer, false);
+    if (!drawn) {
+      finishExhaustiveDraw(room);
+      return { ok: true };
+    }
 
     room.phase = 'AWAIT_DISCARD';
     room.actionSeq += 1;
@@ -792,10 +1160,18 @@ function createEngine(options = {}) {
     if (!seat) return createEmptyActions();
 
     if (room.phase === 'AWAIT_DISCARD' && room.activeSeat === seatIndex) {
+      const ctx = buildRulesContext(room, seatIndex, {
+        winType: 'self_draw',
+        isLastTile: room.wall.length === 0,
+        isKongReplacement: room.isKongReplacement,
+        isFirstTurn:
+          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seatIndex === room.dealerSeat,
+      });
       const self = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         wallRemaining: room.wall.length,
+        ctx,
       });
       return {
         canWin: Boolean(self.canWin),
@@ -827,10 +1203,18 @@ function createEngine(options = {}) {
 
   function buildSnapshotForSeat(room, seatIndex) {
     const mySeat = isValidSeat(seatIndex) ? room.seats[seatIndex] : null;
+    const hk = isHkRoom(room);
     return {
       roomCode: room.code,
       phase: room.phase,
       actionSeq: room.actionSeq,
+      config: { ...room.config },
+      match: {
+        roundWind: hk ? ROUND_WIND_LABELS[room.roundWind] : null,
+        roundNumber: hk ? room.roundNumber : null,
+        dealerSeat: room.dealerSeat,
+        matchComplete: hk ? Boolean(room.matchComplete) : false,
+      },
       mySeat: seatIndex,
       isHost: isHostSeat(room, mySeat),
       dealerSeat: room.dealerSeat,
@@ -844,6 +1228,7 @@ function createEngine(options = {}) {
         : null,
       lastEvent: room.lastEvent ? { ...room.lastEvent } : null,
       seats: room.seats.map((s, idx) => {
+        const seatWind = seatWindOf(room, idx);
         if (!s) {
           return {
             seat: idx,
@@ -855,6 +1240,9 @@ function createEngine(options = {}) {
             handCount: 0,
             openMelds: [],
             discards: [],
+            seatWind,
+            score: hk ? STARTING_POINTS : null,
+            flowers: [],
           };
         }
         return {
@@ -867,6 +1255,9 @@ function createEngine(options = {}) {
           handCount: s.hand.length,
           openMelds: s.openMelds.map(cloneMeld),
           discards: s.discards.map(cloneTile),
+          seatWind,
+          score: hk ? s.score : null,
+          flowers: s.flowers.map(cloneTile),
         };
       }),
       hand: mySeat ? sortTiles(mySeat.hand).map(cloneTile) : [],
@@ -907,9 +1298,17 @@ function createEngine(options = {}) {
       code,
       phase: 'LOBBY',
       actionSeq: 0,
-      rulesId: RULES_ID,
+      config: { ...DEFAULT_ROOM_CONFIG },
+      rulesId: DEFAULT_ROOM_CONFIG.variant,
       hostToken: token,
       dealerSeat: 0,
+      roundWind: 0,
+      roundNumber: 1,
+      matchComplete: false,
+      advanceOnPlayAgain: false,
+      isKongReplacement: false,
+      discardCount: 0,
+      meldCount: 0,
       activeSeat: 0,
       wall: [],
       seats: [
@@ -924,6 +1323,8 @@ function createEngine(options = {}) {
           drawnTileId: null,
           openMelds: [],
           discards: [],
+          flowers: [],
+          score: null,
         },
         null,
         null,
@@ -1025,6 +1426,8 @@ function createEngine(options = {}) {
       drawnTileId: null,
       openMelds: [],
       discards: [],
+      flowers: [],
+      score: isHkRoom(room) ? STARTING_POINTS : null,
     };
     socketToRoom.set(socketId, code);
     updateNoHumansSince(room);
@@ -1039,6 +1442,41 @@ function createEngine(options = {}) {
       supersededSocketId: null,
       room,
     };
+  }
+
+  function setRoomConfig({ socketId, variant, minFan, maxFan }) {
+    const ctx = getRoomAndSeatBySocket(socketId);
+    if (!ctx) return err('NOT_IN_ROOM', 'You are not in a room.');
+    const { room, seat: caller } = ctx;
+    if (!isHostSeat(room, caller)) return err('NOT_HOST', 'Only the host can change room rules.');
+    if (room.phase !== 'LOBBY') return err('INVALID_PHASE', 'Rules can only be changed in the lobby.');
+
+    const nextVariant = variant !== undefined ? variant : room.config.variant;
+    if (typeof nextVariant !== 'string' || !VALID_VARIANT_SET.has(nextVariant)) {
+      return err('INVALID_CONFIG', 'Unsupported game variant.');
+    }
+
+    const nextMinFan = minFan !== undefined ? minFan : room.config.minFan;
+    if (!Number.isInteger(nextMinFan) || !VALID_MIN_FAN_SET.has(nextMinFan)) {
+      return err('INVALID_CONFIG', 'Invalid Min Fan value.');
+    }
+
+    const nextMaxFan = maxFan !== undefined ? maxFan : room.config.maxFan;
+    if (!Number.isInteger(nextMaxFan) || !VALID_MAX_FAN_SET.has(nextMaxFan)) {
+      return err('INVALID_CONFIG', 'Invalid Max Fan Limit value.');
+    }
+
+    room.config = {
+      variant: nextVariant,
+      minFan: nextMinFan,
+      maxFan: nextMaxFan,
+    };
+    room.rulesId = nextVariant;
+    for (const s of room.seats) {
+      if (s) s.score = nextVariant === 'hk-old-style' ? STARTING_POINTS : null;
+    }
+    touchActivity(room);
+    return { ok: true, config: { ...room.config }, room };
   }
 
   function leaveRoom({ socketId }) {
@@ -1087,7 +1525,6 @@ function createEngine(options = {}) {
 
     const seat = findSeatBySocket(room, socketId);
     if (!seat) {
-      // Socket was already superseded by a newer socket; ignore cleanly.
       return null;
     }
 
@@ -1118,6 +1555,8 @@ function createEngine(options = {}) {
       drawnTileId: null,
       openMelds: [],
       discards: [],
+      flowers: [],
+      score: isHkRoom(room) ? STARTING_POINTS : null,
     };
     touchActivity(room);
     return { ok: true, room };
@@ -1193,7 +1632,7 @@ function createEngine(options = {}) {
       return err('SEATS_NOT_FULL', 'All 4 seats must be filled before starting.');
     }
 
-    const res = startNewRound(room);
+    const res = startNewRound(room, { isNewMatch: true });
     if (!res.ok) return res;
     return { ok: true, room };
   }
@@ -1206,7 +1645,33 @@ function createEngine(options = {}) {
     if (room.phase !== 'ROUND_END') {
       return err('INVALID_PHASE', 'Play Again is only available after a round ends.');
     }
-    const res = startNewRound(room);
+    if (isHkRoom(room) && room.matchComplete) {
+      return err('INVALID_PHASE', 'Match is complete. Start a new match instead.');
+    }
+    if (isHkRoom(room) && room.advanceOnPlayAgain) {
+      room.dealerSeat = (room.dealerSeat + 1) % 4;
+      room.roundNumber += 1;
+      if (room.roundNumber > 4) {
+        room.roundNumber = 1;
+        room.roundWind += 1;
+      }
+      room.advanceOnPlayAgain = false;
+    }
+
+    const res = startNewRound(room, { isNewMatch: false });
+    if (!res.ok) return res;
+    return { ok: true, room };
+  }
+
+  function newMatch({ socketId }) {
+    const ctx = getRoomAndSeatBySocket(socketId);
+    if (!ctx) return err('NOT_IN_ROOM', 'You are not in a room.');
+    const { room, seat: caller } = ctx;
+    if (!isHostSeat(room, caller)) return err('NOT_HOST', 'Only the host can start a new match.');
+    if (room.phase !== 'ROUND_END') {
+      return err('INVALID_PHASE', 'New Match is only available after a round ends.');
+    }
+    const res = startNewRound(room, { isNewMatch: true });
     if (!res.ok) return res;
     return { ok: true, room };
   }
@@ -1227,12 +1692,22 @@ function createEngine(options = {}) {
     room.lastEvent = null;
     room.claimState = null;
     room.roundResult = null;
+    room.dealerSeat = 0;
+    room.roundWind = 0;
+    room.roundNumber = 1;
+    room.matchComplete = false;
+    room.advanceOnPlayAgain = false;
+    room.isKongReplacement = false;
+    room.discardCount = 0;
+    room.meldCount = 0;
     for (const s of room.seats) {
       if (!s) continue;
       s.hand = [];
       s.drawnTileId = null;
       s.openMelds = [];
       s.discards = [];
+      s.flowers = [];
+      s.score = isHkRoom(room) ? STARTING_POINTS : null;
     }
     room.actionSeq += 1;
     touchActivity(room);
@@ -1278,10 +1753,18 @@ function createEngine(options = {}) {
       if (room.activeSeat !== seat.seat) {
         return err('NOT_YOUR_TURN', 'It is not your turn.');
       }
+      const rulesCtx = buildRulesContext(room, seat.seat, {
+        winType: 'self_draw',
+        isLastTile: room.wall.length === 0,
+        isKongReplacement: room.isKongReplacement,
+        isFirstTurn:
+          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat,
+      });
       const self = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
         wallRemaining: room.wall.length,
+        ctx: rulesCtx,
       });
 
       if (type === 'win') {
@@ -1413,6 +1896,7 @@ function createEngine(options = {}) {
   return {
     createRoom,
     joinRoom,
+    setRoomConfig,
     leaveRoom,
     handleDisconnect,
     addBot,
@@ -1420,6 +1904,7 @@ function createEngine(options = {}) {
     replaceWithBot,
     startGame,
     playAgain,
+    newMatch,
     returnToLobby,
     discard,
     action,

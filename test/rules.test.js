@@ -5,6 +5,10 @@ const assert = require('node:assert/strict');
 const { createDeck } = require('../game/tiles');
 const {
   RULES_ID,
+  VALID_VARIANTS,
+  DEFAULT_HK_CONFIG,
+  HK_MIN_FAN_OPTIONS,
+  HK_MAX_FAN_OPTIONS,
   PRIORITY,
   isWinningHand,
   getDiscardClaims,
@@ -288,6 +292,102 @@ describe('game/rules', () => {
       assert.ok(compareClaims({ type: 'win', seat: 0 }, { type: 'win', seat: 1 }, 2) < 0);
       assert.ok(compareClaims({ type: 'win', seat: 1 }, { type: 'win', seat: 3 }, 2) > 0);
       assert.equal(compareClaims({ type: 'win', seat: 0 }, { type: 'win', seat: 0 }, 2), 0);
+    });
+  });
+
+  describe('hk-old-style variant seam', () => {
+    it('exports HK variant constants', () => {
+      assert.deepEqual(VALID_VARIANTS, ['barebones-v1', 'hk-old-style']);
+      assert.deepEqual(DEFAULT_HK_CONFIG, { variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+      assert.deepEqual(HK_MIN_FAN_OPTIONS, [0, 1, 2, 3, 4, 5]);
+      assert.deepEqual(HK_MAX_FAN_OPTIONS, [8, 10, 13]);
+    });
+
+    it('accepts Thirteen Orphans only when variant is hk-old-style', () => {
+      const orphans = countsOf([0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33, 27]);
+      assert.equal(isWinningHand(orphans, 0), false);
+      assert.equal(isWinningHand(orphans, 0, { variant: 'barebones-v1' }), false);
+      assert.equal(isWinningHand(orphans, 0, { variant: 'hk-old-style' }), true);
+    });
+
+    it('gates discard and self wins by minFan in hk-old-style', () => {
+      // Open mixed-suit hand with 1 non-matching flower -> 0 fan (no common_hand because open pong, no concealed, no flowers bonus)
+      const handTiles = tilesFromIndices([1, 2, 3, 12, 12, 21, 22, 23, 13, 13]);
+      // wait: 3 + 2 + 3 + 2 = 10 tiles (1 open pong of 5W => 13 total)
+      const openMelds = [openPong(4)];
+      const discardWinTile = tileCopy(13, 2); // 5P -> completes 5P triplet? Wait 12,12 + 13,13,13 (0 fan regular!)
+      const hkDeck = createDeck({ includeBonus: true });
+      const nonMatchingFlower = hkDeck[137]; // F2 (value 2) for seat 0 (East=1)
+
+      const blocked = getDiscardClaims({
+        seat: 0,
+        discarder: 2,
+        tile: discardWinTile,
+        handTiles,
+        openMelds,
+        wallRemaining: 12,
+        ctx: {
+          variant: 'hk-old-style',
+          minFan: 3,
+          maxFan: 10,
+          flowers: [nonMatchingFlower],
+          seatWind: 0,
+          roundWind: 0,
+        },
+      });
+      assert.equal(blocked.canWin, false);
+
+      // With minFan: 0, same chicken hand is legal
+      const allowedZero = getDiscardClaims({
+        seat: 0,
+        discarder: 2,
+        tile: discardWinTile,
+        handTiles,
+        openMelds,
+        wallRemaining: 12,
+        ctx: {
+          variant: 'hk-old-style',
+          minFan: 0,
+          maxFan: 10,
+          flowers: [nonMatchingFlower],
+          seatWind: 0,
+          roundWind: 0,
+        },
+      });
+      assert.equal(allowedZero.canWin, true);
+
+      // Self-draw with No Flowers (2) + Self-Draw (1) = 3 fan -> meets minFan: 3!
+      const selfHand = [...handTiles, discardWinTile];
+      const selfAllowed = getSelfActions({
+        handTiles: [...selfHand, hkDeck[136]], // also ensure bonus tile is ignored cleanly
+        openMelds,
+        wallRemaining: 12,
+        ctx: {
+          variant: 'hk-old-style',
+          minFan: 3,
+          maxFan: 10,
+          flowers: [],
+          seatWind: 0,
+          roundWind: 0,
+        },
+      });
+      assert.equal(selfAllowed.canWin, true);
+
+      // Self-draw with non-matching flower -> Self-Draw (1) only -> blocked at minFan: 3
+      const selfBlocked = getSelfActions({
+        handTiles: selfHand,
+        openMelds,
+        wallRemaining: 12,
+        ctx: {
+          variant: 'hk-old-style',
+          minFan: 3,
+          maxFan: 10,
+          flowers: [nonMatchingFlower],
+          seatWind: 0,
+          roundWind: 0,
+        },
+      });
+      assert.equal(selfBlocked.canWin, false);
     });
   });
 });

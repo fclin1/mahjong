@@ -37,6 +37,15 @@
     joinRoomBtn: $('join-room-btn'),
 
     lobbyRoom: $('lobby-room'),
+    lobbyRulesBar: $('lobby-rules-bar'),
+    lobbyRulesHost: $('lobby-rules-host'),
+    variantBarebonesBtn: $('variant-barebones-btn'),
+    variantHkBtn: $('variant-hk-btn'),
+    lobbyHkOptions: $('lobby-hk-options'),
+    hkMinFanSelect: $('hk-min-fan-select'),
+    hkMaxFanSelect: $('hk-max-fan-select'),
+    lobbyRulesGuest: $('lobby-rules-guest'),
+    lobbyRulesSummary: $('lobby-rules-summary'),
     lobbyCopyCodeBtn: $('lobby-copy-code-btn'),
     lobbyRoomCode: $('lobby-room-code'),
     lobbyCopyFeedback: $('lobby-copy-feedback'),
@@ -56,7 +65,10 @@
     tableRoomCode: $('table-room-code'),
     tableCopyFeedback: $('table-copy-feedback'),
     tablePhaseLabel: $('table-phase-label'),
+    hkRoundPill: $('hk-round-pill'),
+    hkRoundLabel: $('hk-round-label'),
     connPillTable: $('conn-pill-table'),
+    hkGuideBtn: $('hk-guide-btn'),
     soundToggleTable: $('sound-toggle-table'),
     tableLeaveBtn: $('table-leave-btn'),
 
@@ -102,6 +114,12 @@
       right: $('river-right'),
       bottom: $('river-bottom'),
     },
+    flowers: {
+      top: $('flowers-top'),
+      left: $('flowers-left'),
+      right: $('flowers-right'),
+      bottom: $('flowers-bottom'),
+    },
     callouts: {
       top: $('callout-top'),
       left: $('callout-left'),
@@ -122,6 +140,11 @@
     btnPass: $('btn-pass'),
     myHand: $('my-hand'),
 
+    hkGuideModal: $('hk-guide-modal'),
+    hkGuideActiveRules: $('hk-guide-active-rules'),
+    hkGuideCloseBtn: $('hk-guide-close-btn'),
+    hkGuideBody: $('hk-guide-body'),
+
     roundEndModal: $('round-end-modal'),
     roundEndBadge: $('round-end-badge'),
     roundEndTitle: $('round-end-title'),
@@ -130,8 +153,16 @@
     roundEndMelds: $('round-end-melds'),
     roundEndHand: $('round-end-hand'),
     roundEndWinningTile: $('round-end-winning-tile'),
+    roundEndHkSection: $('round-end-hk-section'),
+    roundEndFanTotal: $('round-end-fan-total'),
+    roundEndFanList: $('round-end-fan-list'),
+    roundEndDeltasSection: $('round-end-deltas-section'),
+    roundEndDeltas: $('round-end-deltas'),
+    roundEndStandingsSection: $('round-end-standings-section'),
+    roundEndStandings: $('round-end-standings'),
     roundEndHostControls: $('round-end-host-controls'),
     playAgainBtn: $('play-again-btn'),
+    newMatchBtn: $('new-match-btn'),
     returnLobbyBtn: $('return-lobby-btn'),
     roundEndWaiting: $('round-end-waiting'),
   };
@@ -160,6 +191,8 @@
     errorTimer: null,
     noticeTimer: null,
     lobbyBusy: false,
+    hkGuideData: null,
+    hkGuideLoading: false,
   };
 
   // Same-origin Socket.IO connection (no hardcoded hostnames/ports)
@@ -308,7 +341,12 @@
     el.lobbyLeaveBtn.disabled = true;
     el.tableLeaveBtn.disabled = true;
     el.playAgainBtn.disabled = true;
+    el.newMatchBtn.disabled = true;
     el.returnLobbyBtn.disabled = true;
+    el.variantBarebonesBtn.disabled = true;
+    el.variantHkBtn.disabled = true;
+    el.hkMinFanSelect.disabled = true;
+    el.hkMaxFanSelect.disabled = true;
     el.comboPicker.classList.add('hidden');
     renderActionBar();
     renderHand();
@@ -402,12 +440,37 @@
     return null;
   }
 
+  function isHkMode(state) {
+    return Boolean(state && state.config && state.config.variant === 'hk-old-style');
+  }
+
+  function displayWindIndex(seatInfo, state) {
+    if (isHkMode(state) && seatInfo && typeof seatInfo.seatWind === 'number') {
+      return seatInfo.seatWind;
+    }
+    return seatInfo && typeof seatInfo.seat === 'number' ? seatInfo.seat : 0;
+  }
+
+  function roundWindFullName(rw) {
+    if (rw === 'S' || rw === 1) return 'South';
+    return 'East';
+  }
+
+  function formatRulesSummary(config) {
+    if (!config || config.variant !== 'hk-old-style') {
+      return 'Barebones (136 tiles)';
+    }
+    const minFan = typeof config.minFan === 'number' ? config.minFan : 3;
+    const maxFan = typeof config.maxFan === 'number' ? config.maxFan : 10;
+    return `HK Old Style · ${minFan}F min · ${maxFan}F cap`;
+  }
+
   function applyMatchHighlights() {
     const targetIdx = getActiveHighlightIndex();
     const tableTiles = el.tableView.querySelectorAll('.mj-tile[data-index]');
     for (const node of tableTiles) {
-      // Highlight matching visible tiles in discard rivers, open melds, and last-discard preview (not own hand)
-      if (node.closest('#my-hand')) continue;
+      // Highlight matching visible tiles in discard rivers, open melds, and last-discard preview (not own hand or flowers)
+      if (node.closest('#my-hand') || node.closest('.flower-strip')) continue;
       const matches = targetIdx !== null && Number(node.dataset.index) === targetIdx;
       node.classList.toggle('highlighted', matches);
       node.classList.toggle('is-match', matches);
@@ -494,19 +557,30 @@
       frag.appendChild(dot);
     }
 
+    const windIdx = displayWindIndex(seatInfo, state);
     const windBadge = makeEl(
       'span',
       isDealer ? 'wind-badge is-dealer' : 'wind-badge',
-      WINDS[seatInfo.seat] || '?'
+      WINDS[windIdx] || '?'
     );
     windBadge.title = isDealer
-      ? `${WIND_NAMES[seatInfo.seat]} (Dealer)`
-      : WIND_NAMES[seatInfo.seat];
+      ? `${WIND_NAMES[windIdx]} (Dealer)`
+      : WIND_NAMES[windIdx];
     frag.appendChild(windBadge);
 
     const nameEl = makeEl('span', 'seat-name', seatInfo.occupied ? seatInfo.name : 'Empty');
     if (seatInfo.occupied) nameEl.title = seatInfo.name;
     frag.appendChild(nameEl);
+
+    if (isHkMode(state) && typeof seatInfo.score === 'number') {
+      const scorePill = makeEl(
+        'span',
+        seatInfo.score < 0 ? 'score-pill is-negative' : 'score-pill',
+        String(seatInfo.score)
+      );
+      scorePill.title = `${seatInfo.score} points`;
+      frag.appendChild(scorePill);
+    }
 
     if (seatInfo.isBot) {
       frag.appendChild(makeEl('span', 'tag tag-bot', 'Bot'));
@@ -566,6 +640,7 @@
     el.lobbyView.classList.remove('hidden');
     el.tableView.classList.add('hidden');
     el.roundEndModal.classList.add('hidden');
+    if (isHkGuideOpen()) closeHkGuide();
 
     if (!inLobbyRoom) {
       el.lobbyEntry.classList.remove('hidden');
@@ -580,6 +655,27 @@
     const seats = Array.isArray(state.seats) ? state.seats : [];
     const filledCount = seats.filter((s) => s && s.occupied).length;
     el.lobbySeatCount.textContent = `${filledCount} / 4`;
+
+    // Variant Picker (host controls vs guest summary pill)
+    const config = state.config || { variant: 'barebones-v1', minFan: 3, maxFan: 10 };
+    const hkSelected = config.variant === 'hk-old-style';
+    el.lobbyRulesHost.classList.toggle('hidden', !state.isHost);
+    el.lobbyRulesGuest.classList.toggle('hidden', Boolean(state.isHost));
+    el.lobbyRulesSummary.textContent = formatRulesSummary(config);
+
+    if (state.isHost) {
+      el.variantBarebonesBtn.classList.toggle('is-active', !hkSelected);
+      el.variantBarebonesBtn.setAttribute('aria-checked', hkSelected ? 'false' : 'true');
+      el.variantHkBtn.classList.toggle('is-active', hkSelected);
+      el.variantHkBtn.setAttribute('aria-checked', hkSelected ? 'true' : 'false');
+      el.variantBarebonesBtn.disabled = app.superseded;
+      el.variantHkBtn.disabled = app.superseded;
+      el.lobbyHkOptions.classList.toggle('hidden', !hkSelected);
+      el.hkMinFanSelect.value = String(typeof config.minFan === 'number' ? config.minFan : 3);
+      el.hkMaxFanSelect.value = String(typeof config.maxFan === 'number' ? config.maxFan : 10);
+      el.hkMinFanSelect.disabled = app.superseded;
+      el.hkMaxFanSelect.disabled = app.superseded;
+    }
 
     for (const rel of RELATIVE_SLOTS) {
       const absSeat = (state.mySeat + rel.offset) % 4;
@@ -680,6 +776,20 @@
     };
     el.tablePhaseLabel.textContent = phaseLabels[state.phase] || state.phase;
 
+    const hkActive = isHkMode(state);
+    el.hkRoundPill.classList.toggle('hidden', !hkActive);
+    el.hkGuideBtn.classList.toggle('hidden', !hkActive);
+    if (hkActive) {
+      const m = state.match || {};
+      const rw = roundWindFullName(m.roundWind);
+      const rn = typeof m.roundNumber === 'number' ? m.roundNumber : 1;
+      const minF = state.config && typeof state.config.minFan === 'number' ? state.config.minFan : 3;
+      const maxF = state.config && typeof state.config.maxFan === 'number' ? state.config.maxFan : 10;
+      el.hkRoundLabel.textContent = `${rw} ${rn} · ${minF}–${maxF}F`;
+    } else if (isHkGuideOpen()) {
+      closeHkGuide();
+    }
+
     const seats = Array.isArray(state.seats) ? state.seats : [];
 
     for (const rel of RELATIVE_SLOTS) {
@@ -697,7 +807,7 @@
 
       // Compass cell
       const comp = el.compass[rel.key];
-      comp.textContent = WINDS[absSeat] || '?';
+      comp.textContent = WINDS[displayWindIndex(seatInfo || { seat: absSeat }, state)] || '?';
       comp.classList.toggle(
         'is-active',
         state.activeSeat === absSeat &&
@@ -708,6 +818,17 @@
       const header = el.headers[rel.key];
       clearChildren(header);
       header.appendChild(buildSeatHeader(seatInfo, state, rel.key));
+
+      // Bonus Flower/Season strip (HK mode only)
+      const flowersWrap = el.flowers[rel.key];
+      if (flowersWrap) {
+        clearChildren(flowersWrap);
+        const seatFlowers = hkActive && seatInfo && Array.isArray(seatInfo.flowers) ? seatInfo.flowers : [];
+        flowersWrap.classList.toggle('hidden', seatFlowers.length === 0);
+        for (const flowerTile of seatFlowers) {
+          flowersWrap.appendChild(renderTileNode(flowerTile, { mini: true }));
+        }
+      }
 
       // Closed tile backs for opponents
       if (rel.key !== 'bottom') {
@@ -1128,7 +1249,7 @@
   }
 
   // =========================================================================
-  // Round-End Modal
+  // Round-End Modal & HK Scoring Guide
   // =========================================================================
 
   function renderRoundEndModal() {
@@ -1140,29 +1261,37 @@
 
     const result = state.roundResult;
     const seats = Array.isArray(state.seats) ? state.seats : [];
+    const hkActive = isHkMode(state);
+    const hkScore = hkActive && result.hkScore ? result.hkScore : null;
+    const matchComplete = Boolean(hkActive && result.matchComplete);
 
     clearChildren(el.roundEndMelds);
     clearChildren(el.roundEndHand);
     clearChildren(el.roundEndWinningTile);
+    clearChildren(el.roundEndFanList);
+    clearChildren(el.roundEndDeltas);
+    clearChildren(el.roundEndStandings);
 
     if (result.type === 'draw') {
-      el.roundEndBadge.textContent = 'Exhaustive Draw';
+      el.roundEndBadge.textContent = matchComplete ? 'Match Complete' : 'Exhaustive Draw';
       el.roundEndTitle.textContent = 'Exhaustive Draw';
-      el.roundEndSubtitle.textContent = 'The wall is empty with no winning claim.';
+      el.roundEndSubtitle.textContent = hkActive
+        ? 'The wall is empty — dealer retains seat with 0 pt transfer.'
+        : 'The wall is empty with no winning claim.';
       el.roundEndHandSection.classList.add('hidden');
     } else {
       const winner = seats[result.winnerSeat];
       const winnerName = winner ? winner.name : `Seat ${result.winnerSeat}`;
-      const winnerWind = WIND_NAMES[result.winnerSeat] || '';
+      const winnerWind = WIND_NAMES[displayWindIndex(winner || { seat: result.winnerSeat }, state)] || '';
 
       if (result.type === 'self_draw') {
-        el.roundEndBadge.textContent = 'Self-Draw Win';
+        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Self-Draw' : 'Self-Draw Win';
         el.roundEndTitle.textContent = 'Self-Draw Win';
         el.roundEndSubtitle.textContent = `${winnerName} (${winnerWind}) drew the winning tile.`;
       } else {
         const discarder = seats[result.discarderSeat];
         const discarderName = discarder ? discarder.name : `Seat ${result.discarderSeat}`;
-        el.roundEndBadge.textContent = 'Discard Win';
+        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Discard Win' : 'Discard Win';
         el.roundEndTitle.textContent = 'Discard Win';
         el.roundEndSubtitle.textContent = `${winnerName} (${winnerWind}) won off ${discarderName}'s discard.`;
       }
@@ -1196,12 +1325,239 @@
       el.roundEndHandSection.classList.remove('hidden');
     }
 
+    // HK Fan Breakdown
+    const hasBreakdown = Boolean(hkScore && Array.isArray(hkScore.breakdown) && hkScore.breakdown.length > 0 && result.type !== 'draw');
+    el.roundEndHkSection.classList.toggle('hidden', !hasBreakdown);
+    if (hasBreakdown) {
+      const capped = hkScore.cappedFan;
+      const raw = hkScore.rawFan;
+      if (hkScore.isLimit) {
+        el.roundEndFanTotal.textContent = `Limit · ${capped}F`;
+      } else if (typeof raw === 'number' && raw > capped) {
+        el.roundEndFanTotal.textContent = `${capped}F (capped from ${raw}F)`;
+      } else {
+        el.roundEndFanTotal.textContent = `${capped}F total`;
+      }
+
+      for (const item of hkScore.breakdown) {
+        const li = makeEl('li', 'fan-item');
+        const nameWrap = makeEl('span', 'fan-item-name');
+        nameWrap.appendChild(document.createTextNode(item.name || item.id || 'Pattern'));
+        if (item.zh) {
+          nameWrap.appendChild(makeEl('span', 'guide-zh', item.zh));
+        }
+        if (item.note) {
+          nameWrap.appendChild(makeEl('span', 'guide-note-cell', ` · ${item.note}`));
+        }
+        li.appendChild(nameWrap);
+        li.appendChild(makeEl('span', 'fan-item-val', `+${item.fan}F`));
+        el.roundEndFanList.appendChild(li);
+      }
+    }
+
+    // HK Point Deltas
+    const showDeltas = Boolean(hkScore && Array.isArray(hkScore.pointDeltas) && hkScore.pointDeltas.length === 4);
+    el.roundEndDeltasSection.classList.toggle('hidden', !showDeltas);
+    if (showDeltas) {
+      for (let i = 0; i < 4; i++) {
+        const s = seats[i] || { seat: i, name: `Seat ${i}` };
+        const delta = hkScore.pointDeltas[i] || 0;
+        const updated = Array.isArray(hkScore.updatedScores) && typeof hkScore.updatedScores[i] === 'number'
+          ? hkScore.updatedScores[i]
+          : s.score;
+        const card = makeEl('div', 'delta-card');
+        card.appendChild(makeEl('span', 'delta-name', `${WINDS[displayWindIndex(s, state)]} · ${s.name}`));
+        const deltaStr = delta > 0 ? `+${delta}` : String(delta);
+        const deltaCls = delta > 0 ? 'delta-val is-pos' : delta < 0 ? 'delta-val is-neg' : 'delta-val';
+        card.appendChild(makeEl('span', deltaCls, deltaStr));
+        if (typeof updated === 'number') {
+          card.appendChild(makeEl('span', 'delta-score', `Total: ${updated}`));
+        }
+        el.roundEndDeltas.appendChild(card);
+      }
+    }
+
+    // HK Final Standings (after South-4)
+    const standings = matchComplete && Array.isArray(result.finalStandings) ? result.finalStandings : null;
+    el.roundEndStandingsSection.classList.toggle('hidden', !standings);
+    if (standings) {
+      standings.forEach((entry, idx) => {
+        const seatObj = seats[entry.seat] || {};
+        const name = entry.name || seatObj.name || `Seat ${entry.seat}`;
+        const li = makeEl('li', idx === 0 ? 'standing-row is-first' : 'standing-row');
+        li.appendChild(makeEl('span', 'standing-rank', `#${idx + 1}`));
+        li.appendChild(makeEl('span', 'standing-name', name));
+        li.appendChild(makeEl('span', 'standing-score', `${entry.score} pts`));
+        el.roundEndStandings.appendChild(li);
+      });
+    }
+
     el.roundEndHostControls.classList.toggle('hidden', !state.isHost);
     el.roundEndWaiting.classList.toggle('hidden', Boolean(state.isHost));
+    el.playAgainBtn.classList.toggle('hidden', matchComplete);
+    el.newMatchBtn.classList.toggle('hidden', !matchComplete);
     el.playAgainBtn.disabled = app.superseded;
+    el.newMatchBtn.disabled = app.superseded;
     el.returnLobbyBtn.disabled = app.superseded;
 
     el.roundEndModal.classList.remove('hidden');
+  }
+
+  function isHkGuideOpen() {
+    return Boolean(el.hkGuideModal && !el.hkGuideModal.classList.contains('hidden'));
+  }
+
+  function closeHkGuide() {
+    if (!el.hkGuideModal) return;
+    el.hkGuideModal.classList.add('hidden');
+  }
+
+  function openHkGuide() {
+    if (!el.hkGuideModal) return;
+    const cfg = (app.state && app.state.config) || { minFan: 3, maxFan: 10 };
+    const startPts = (app.hkGuideData && app.hkGuideData.startingPoints) || 500;
+    el.hkGuideActiveRules.textContent = `Active table: ${cfg.minFan}F min · ${cfg.maxFan}F cap · ${startPts} starting pts`;
+    el.hkGuideModal.classList.remove('hidden');
+    if (el.hkGuideCloseBtn) el.hkGuideCloseBtn.focus();
+
+    if (app.hkGuideData) {
+      renderHkGuideContent(app.hkGuideData);
+      return;
+    }
+    if (app.hkGuideLoading) return;
+    app.hkGuideLoading = true;
+    clearChildren(el.hkGuideBody);
+    el.hkGuideBody.appendChild(makeEl('p', 'guide-status', 'Loading scoring guide…'));
+
+    fetch('/api/guide/hk-old-style', { headers: { Accept: 'application/json' } })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        app.hkGuideLoading = false;
+        app.hkGuideData = data;
+        const activeStart = data && data.startingPoints ? data.startingPoints : 500;
+        const activeCfg = (app.state && app.state.config) || cfg;
+        el.hkGuideActiveRules.textContent = `Active table: ${activeCfg.minFan}F min · ${activeCfg.maxFan}F cap · ${activeStart} starting pts`;
+        renderHkGuideContent(data);
+      })
+      .catch(() => {
+        app.hkGuideLoading = false;
+        clearChildren(el.hkGuideBody);
+        const errP = makeEl('p', 'guide-status', 'Could not load scoring guide.');
+        const retryBtn = makeEl('button', 'btn btn-secondary btn-sm', 'Retry');
+        retryBtn.type = 'button';
+        retryBtn.style.alignSelf = 'center';
+        retryBtn.addEventListener('click', openHkGuide);
+        el.hkGuideBody.appendChild(errP);
+        el.hkGuideBody.appendChild(retryBtn);
+      });
+  }
+
+  function buildGuidePatternSection(title, items) {
+    const sec = makeEl('section', 'guide-section');
+    sec.appendChild(makeEl('h3', '', title));
+    const table = makeEl('table', 'guide-table');
+    const thead = makeEl('thead');
+    const hr = makeEl('tr');
+    hr.appendChild(makeEl('th', '', 'Pattern'));
+    const fanTh = makeEl('th', 'num', 'Fan');
+    hr.appendChild(fanTh);
+    hr.appendChild(makeEl('th', '', 'Notes'));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = makeEl('tbody');
+    for (const item of items) {
+      const tr = makeEl('tr');
+      const nameTd = makeEl('td');
+      nameTd.appendChild(document.createTextNode(item.name || item.id || ''));
+      if (item.zh) {
+        nameTd.appendChild(makeEl('span', 'guide-zh', item.zh));
+      }
+      tr.appendChild(nameTd);
+      tr.appendChild(makeEl('td', 'num', `${item.fan}F`));
+      tr.appendChild(makeEl('td', 'guide-note-cell', item.note || item.description || ''));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    sec.appendChild(table);
+    return sec;
+  }
+
+  function renderHkGuideContent(data) {
+    clearChildren(el.hkGuideBody);
+    const guide = (data && data.guide) || {};
+    const cfg = (app.state && app.state.config) || { minFan: 3, maxFan: 10 };
+    const minFan = typeof cfg.minFan === 'number' ? cfg.minFan : 3;
+    const maxFan = typeof cfg.maxFan === 'number' ? cfg.maxFan : 10;
+
+    if (Array.isArray(guide.limitHands) && guide.limitHands.length > 0) {
+      el.hkGuideBody.appendChild(buildGuidePatternSection('Limit Hands', guide.limitHands));
+    }
+    if (Array.isArray(guide.patterns) && guide.patterns.length > 0) {
+      el.hkGuideBody.appendChild(buildGuidePatternSection('Scoring Patterns', guide.patterns));
+    }
+    if (Array.isArray(guide.flowers) && guide.flowers.length > 0) {
+      el.hkGuideBody.appendChild(buildGuidePatternSection('Flowers & Seasons', guide.flowers));
+    }
+
+    const payoutTable = Array.isArray(data && data.payoutTable)
+      ? data.payoutTable
+      : Array.isArray(guide.payoutTable)
+        ? guide.payoutTable
+        : [];
+
+    if (payoutTable.length > 0) {
+      const sec = makeEl('section', 'guide-section');
+      sec.appendChild(makeEl('h3', '', 'Payout Table (Full Shooter)'));
+      const table = makeEl('table', 'guide-table');
+      const thead = makeEl('thead');
+      const hr = makeEl('tr');
+      hr.appendChild(makeEl('th', 'num', 'Fan'));
+      hr.appendChild(makeEl('th', 'num', 'Self-Draw (each)'));
+      hr.appendChild(makeEl('th', 'num', 'Self-Draw (total)'));
+      hr.appendChild(makeEl('th', 'num', 'Discard (shooter)'));
+      thead.appendChild(hr);
+      table.appendChild(thead);
+
+      const tbody = makeEl('tbody');
+      payoutTable.forEach((entry, idx) => {
+        const fan = typeof entry === 'number' ? idx : entry.fan;
+        const perOpp = typeof entry === 'number'
+          ? entry
+          : (typeof entry.selfDrawPerOpponent === 'number' ? entry.selfDrawPerOpponent : entry.perOpponent);
+        const totalSd = typeof entry === 'object' && typeof entry.selfDrawTotal === 'number'
+          ? entry.selfDrawTotal
+          : perOpp * 3;
+        const shooter = typeof entry === 'object' && typeof entry.discardPayout === 'number'
+          ? entry.discardPayout
+          : perOpp * 2;
+        const tr = makeEl('tr');
+        if (fan === minFan) tr.classList.add('guide-row-min');
+        else if (fan > maxFan) tr.classList.add('guide-row-capped');
+        tr.appendChild(makeEl('td', 'num', `${fan}F`));
+        tr.appendChild(makeEl('td', 'num', String(perOpp)));
+        tr.appendChild(makeEl('td', 'num', String(totalSd)));
+        tr.appendChild(makeEl('td', 'num', String(shooter)));
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      sec.appendChild(table);
+      el.hkGuideBody.appendChild(sec);
+    }
+
+    if (Array.isArray(guide.notes) && guide.notes.length > 0) {
+      const sec = makeEl('section', 'guide-section');
+      sec.appendChild(makeEl('h3', '', 'Notes'));
+      const ul = makeEl('ul', 'guide-notes-list');
+      for (const note of guide.notes) {
+        ul.appendChild(makeEl('li', '', typeof note === 'string' ? note : String(note.text || note.note || '')));
+      }
+      sec.appendChild(ul);
+      el.hkGuideBody.appendChild(sec);
+    }
   }
 
   // =========================================================================
@@ -1699,6 +2055,51 @@
   el.lobbyLeaveBtn.addEventListener('click', handleLeaveRoom);
   el.tableLeaveBtn.addEventListener('click', handleLeaveRoom);
 
+  function emitRoomConfig(nextConfig) {
+    if (app.superseded || !app.state || !app.state.isHost) return;
+    emitWithAck('room:setConfig', nextConfig, (res) => {
+      if (!res.ok) {
+        showError(res.message || 'Could not update room rules.');
+        renderLobby();
+      }
+    });
+  }
+
+  el.variantBarebonesBtn.addEventListener('click', () => {
+    emitRoomConfig({ variant: 'barebones-v1' });
+  });
+  el.variantHkBtn.addEventListener('click', () => {
+    emitRoomConfig({
+      variant: 'hk-old-style',
+      minFan: Number(el.hkMinFanSelect.value),
+      maxFan: Number(el.hkMaxFanSelect.value),
+    });
+  });
+  el.hkMinFanSelect.addEventListener('change', () => {
+    emitRoomConfig({
+      variant: 'hk-old-style',
+      minFan: Number(el.hkMinFanSelect.value),
+      maxFan: Number(el.hkMaxFanSelect.value),
+    });
+  });
+  el.hkMaxFanSelect.addEventListener('change', () => {
+    emitRoomConfig({
+      variant: 'hk-old-style',
+      minFan: Number(el.hkMinFanSelect.value),
+      maxFan: Number(el.hkMaxFanSelect.value),
+    });
+  });
+
+  if (el.hkGuideBtn) el.hkGuideBtn.addEventListener('click', openHkGuide);
+  if (el.hkGuideCloseBtn) el.hkGuideCloseBtn.addEventListener('click', closeHkGuide);
+  if (el.hkGuideModal) {
+    el.hkGuideModal.addEventListener('click', (ev) => {
+      if (ev.target === el.hkGuideModal) {
+        closeHkGuide();
+      }
+    });
+  }
+
   el.startGameBtn.addEventListener('click', () => {
     if (app.superseded) return;
     el.startGameBtn.disabled = true;
@@ -1772,6 +2173,17 @@
     });
   });
 
+  el.newMatchBtn.addEventListener('click', () => {
+    if (app.superseded) return;
+    el.newMatchBtn.disabled = true;
+    emitWithAck('room:newMatch', {}, (res) => {
+      if (!res.ok) {
+        if (!app.superseded) el.newMatchBtn.disabled = false;
+        showError(res.message || 'Could not start new match.');
+      }
+    });
+  });
+
   el.returnLobbyBtn.addEventListener('click', () => {
     if (app.superseded) return;
     el.returnLobbyBtn.disabled = true;
@@ -1812,11 +2224,16 @@
     }
   });
 
-  // Keyboard shortcuts: Escape clears picker/selection; Enter discards selected tile
+  // Keyboard shortcuts: Escape closes guide first, then clears picker/selection; Enter discards selected tile
   document.addEventListener('keydown', (ev) => {
-    if (app.superseded) return;
+    if (ev.key === 'Escape' && isHkGuideOpen()) {
+      ev.preventDefault();
+      closeHkGuide();
+      return;
+    }
+    if (isHkGuideOpen() || app.superseded) return;
     const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
-    if (tag === 'input' || tag === 'textarea') return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
     if (ev.key === 'Escape') {
       if (app.pickerMode !== null) {

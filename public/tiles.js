@@ -3,6 +3,7 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const TILE_COUNT = 34;
+  const ALL_TILE_COUNT = 42;
 
   const VIEW_W = 60;
   const VIEW_H = 80;
@@ -33,11 +34,29 @@
     jadePanel: '#1d7553',
     jadeLine: '#3da076',
     jadeTint: '#8fd1b4',
+    flowerInk: '#b91c3a',
+    flowerRose: '#d94862',
+    flowerTint: '#fceef1',
+    flowerRing: '#e5a3b0',
+    seasonSpring: '#157a4a',
+    seasonSpringTint: '#eaf6f0',
+    seasonSpringRing: '#8fc9ac',
+    seasonSummer: '#b85c14',
+    seasonSummerTint: '#fbf1e4',
+    seasonSummerRing: '#e3b98a',
+    seasonAutumn: '#9a6312',
+    seasonAutumnTint: '#faf2e1',
+    seasonAutumnRing: '#dec18c',
+    seasonWinter: '#1e4682',
+    seasonWinterTint: '#ebf1fa',
+    seasonWinterRing: '#9cb7de',
   });
 
   const WAN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
   const WIND_CHARS = ['東', '南', '西', '北'];
   const DRAGON_CHARS = ['中', '發', '白'];
+  const FLOWER_CHARS = ['梅', '蘭', '菊', '竹'];
+  const SEASON_CHARS = ['春', '夏', '秋', '冬'];
 
   const TILE_LABELS = Object.freeze([
     '1W', '2W', '3W', '4W', '5W', '6W', '7W', '8W', '9W',
@@ -45,6 +64,8 @@
     '1S', '2S', '3S', '4S', '5S', '6S', '7S', '8S', '9S',
     'E', 'S', 'W', 'N',
     'C', 'F', 'B',
+    'F1', 'F2', 'F3', 'F4',
+    'S1', 'S2', 'S3', 'S4',
   ]);
 
   function svgEl(tag, attrs) {
@@ -708,6 +729,198 @@
     }
   }
 
+  function drawBonusNumberBadge(svg, value, fill, isSquare) {
+    const g = svgEl('g');
+    if (isSquare) {
+      g.appendChild(
+        svgEl('rect', {
+          x: 44.8,
+          y: 4.5,
+          width: 10.2,
+          height: 10.2,
+          rx: 2.4,
+          fill,
+        })
+      );
+    } else {
+      g.appendChild(
+        svgEl('circle', {
+          cx: 49.9,
+          cy: 9.6,
+          r: 5.2,
+          fill,
+        })
+      );
+    }
+    const num = svgEl('text', {
+      x: 49.9,
+      y: 12.1,
+      fill: COLORS.ivory,
+      'font-family': LABEL_FONT,
+      'font-size': 7.4,
+      'font-weight': 700,
+      'text-anchor': 'middle',
+    });
+    num.textContent = String(value);
+    g.appendChild(num);
+    svg.appendChild(g);
+  }
+
+  function drawFlower(svg, value) {
+    const cx = 30;
+    const cy = 45.5;
+    const g = svgEl('g');
+
+    // Outer dotted gold-tinted floral ring
+    g.appendChild(
+      svgEl('circle', {
+        cx,
+        cy,
+        r: 22.8,
+        fill: 'none',
+        stroke: COLORS.gold,
+        'stroke-width': 0.9,
+        'stroke-dasharray': '1.6 2.6',
+        opacity: 0.75,
+      })
+    );
+
+    // Soft blush floral medallion + rose border
+    g.appendChild(
+      svgEl('circle', {
+        cx,
+        cy,
+        r: 20.2,
+        fill: COLORS.flowerTint,
+        stroke: COLORS.flowerRing,
+        'stroke-width': 1.5,
+      })
+    );
+
+    // Subtle 8-petal wreath marks around the medallion rim
+    for (let i = 0; i < 8; i++) {
+      const angle = (i * Math.PI) / 4;
+      const px = cx + Math.cos(angle) * 20.2;
+      const py = cy + Math.sin(angle) * 20.2;
+      g.appendChild(
+        svgEl('circle', {
+          cx: px.toFixed(2),
+          cy: py.toFixed(2),
+          r: i % 2 === 0 ? 1.8 : 1.15,
+          fill: i % 2 === 0 ? COLORS.flowerRose : COLORS.gold,
+          opacity: i % 2 === 0 ? 0.85 : 0.8,
+        })
+      );
+    }
+
+    svg.appendChild(g);
+    addCjkText(svg, FLOWER_CHARS[value - 1], cx, cy - 0.5, 26, COLORS.flowerInk, 700);
+    drawBonusNumberBadge(svg, value, COLORS.flowerInk, false);
+  }
+
+  function drawSeasonEmblem(g, value, cx, cy, color) {
+    if (value === 1) {
+      // Spring: twin sprout leaf
+      g.appendChild(
+        svgEl('path', {
+          d: `M ${cx} ${cy + 3.4} Q ${cx - 5.2} ${cy + 1.2} ${cx - 4.4} ${cy - 3} Q ${cx - 0.5} ${cy - 1.5} ${cx} ${cy + 2.5} Q ${cx + 0.8} ${cy - 2} ${cx + 4.6} ${cy - 3.2} Q ${cx + 5.2} ${cy + 1.4} ${cx} ${cy + 3.4} Z`,
+          fill: color,
+          opacity: 0.88,
+        })
+      );
+    } else if (value === 2) {
+      // Summer: crisp sun disk + 8 short rays
+      g.appendChild(svgEl('circle', { cx, cy, r: 2.3, fill: color, opacity: 0.9 }));
+      for (let i = 0; i < 8; i++) {
+        const angle = (i * Math.PI) / 4;
+        g.appendChild(
+          svgEl('line', {
+            x1: (cx + Math.cos(angle) * 3.2).toFixed(2),
+            y1: (cy + Math.sin(angle) * 3.2).toFixed(2),
+            x2: (cx + Math.cos(angle) * 4.5).toFixed(2),
+            y2: (cy + Math.sin(angle) * 4.5).toFixed(2),
+            stroke: color,
+            'stroke-width': 0.95,
+            'stroke-linecap': 'round',
+          })
+        );
+      }
+    } else if (value === 3) {
+      // Autumn: crisp stylized fan/maple diamond
+      g.appendChild(
+        svgEl('polygon', {
+          points: `${cx},${cy - 4} ${cx + 2},${cy - 1.4} ${cx + 4.8},${cy - 1.8} ${cx + 2.6},${cy + 1.2} ${cx},${cy + 3.6} ${cx - 2.6},${cy + 1.2} ${cx - 4.8},${cy - 1.8} ${cx - 2},${cy - 1.4}`,
+          fill: color,
+          opacity: 0.88,
+        })
+      );
+    } else {
+      // Winter: crisp 6-point snowflake
+      for (let i = 0; i < 3; i++) {
+        const angle = (i * Math.PI) / 3;
+        const dx = Math.cos(angle) * 4.2;
+        const dy = Math.sin(angle) * 4.2;
+        g.appendChild(
+          svgEl('line', {
+            x1: (cx - dx).toFixed(2),
+            y1: (cy - dy).toFixed(2),
+            x2: (cx + dx).toFixed(2),
+            y2: (cy + dy).toFixed(2),
+            stroke: color,
+            'stroke-width': 1.0,
+            'stroke-linecap': 'round',
+          })
+        );
+      }
+      g.appendChild(svgEl('circle', { cx, cy, r: 1.35, fill: color }));
+    }
+  }
+
+  function drawSeason(svg, value) {
+    const palettes = [
+      { ink: COLORS.seasonSpring, tint: COLORS.seasonSpringTint, ring: COLORS.seasonSpringRing },
+      { ink: COLORS.seasonSummer, tint: COLORS.seasonSummerTint, ring: COLORS.seasonSummerRing },
+      { ink: COLORS.seasonAutumn, tint: COLORS.seasonAutumnTint, ring: COLORS.seasonAutumnRing },
+      { ink: COLORS.seasonWinter, tint: COLORS.seasonWinterTint, ring: COLORS.seasonWinterRing },
+    ];
+    const pal = palettes[value - 1];
+    const g = svgEl('g');
+
+    // Outer framed panel (square-corner motif distinct from circular flower wreath)
+    g.appendChild(
+      svgEl('rect', {
+        x: 9.5,
+        y: 21.5,
+        width: 41,
+        height: 46,
+        rx: 5.5,
+        fill: pal.tint,
+        stroke: pal.ink,
+        'stroke-width': 1.7,
+      })
+    );
+
+    // Delicate inner hairline frame
+    g.appendChild(
+      svgEl('rect', {
+        x: 12.8,
+        y: 24.8,
+        width: 34.4,
+        height: 39.4,
+        rx: 3.4,
+        fill: 'none',
+        stroke: pal.ring,
+        'stroke-width': 1.1,
+      })
+    );
+
+    drawSeasonEmblem(g, value, 30, 58.6, pal.ink);
+    svg.appendChild(g);
+
+    addCjkText(svg, SEASON_CHARS[value - 1], 30, 40.5, 27, pal.ink, 700);
+    drawBonusNumberBadge(svg, value, pal.ink, true);
+  }
+
   function drawTileBackArt(svg) {
     // Deep emerald outer shell
     svg.appendChild(
@@ -800,7 +1013,7 @@
       throw new TypeError('renderTile requires a tile object');
     }
     const idx = Number(tile.index);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= TILE_COUNT) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= ALL_TILE_COUNT) {
       throw new RangeError(`Tile index out of range: ${tile.index}`);
     }
     return idx;
@@ -845,8 +1058,12 @@
       drawSuo(svg, index - 17);
     } else if (index <= 30) {
       drawWind(svg, index - 26);
-    } else {
+    } else if (index <= 33) {
       drawDragon(svg, index - 30);
+    } else if (index <= 37) {
+      drawFlower(svg, index - 33);
+    } else {
+      drawSeason(svg, index - 37);
     }
 
     el.appendChild(svg);
@@ -868,5 +1085,6 @@
     renderTile,
     renderTileBack,
     TILE_COUNT,
+    ALL_TILE_COUNT,
   });
 })();

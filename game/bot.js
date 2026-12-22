@@ -1,6 +1,29 @@
 'use strict';
 
-const { KIND_COUNT, countByIndex, isNumberedSuit } = require('./tiles');
+const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile } = require('./tiles');
+
+const WIND_MAP = Object.freeze({ E: 0, S: 1, W: 2, N: 3 });
+
+function parseWindIdx(wind) {
+  if (Number.isInteger(wind) && wind >= 0 && wind <= 3) return wind;
+  if (typeof wind === 'string' && Object.prototype.hasOwnProperty.call(WIND_MAP, wind)) {
+    return WIND_MAP[wind];
+  }
+  return -1;
+}
+
+function hkHonorValue(idx, ctx) {
+  if (!ctx || ctx.variant !== 'hk-old-style') return 0;
+  if (idx >= 31 && idx <= 33) return 1;
+  if (idx >= 27 && idx <= 30) {
+    const w = idx - 27;
+    let value = 0;
+    if (w === parseWindIdx(ctx.seatWind)) value += 1;
+    if (w === parseWindIdx(ctx.roundWind)) value += 1;
+    return value;
+  }
+  return 0;
+}
 
 const OPEN_MELD_SCORE = 300;
 const CONCEALED_MELD_SCORE = 325;
@@ -120,7 +143,7 @@ function bestSuitScore(counts, base, visibleCounts, origCounts, memo) {
   return best;
 }
 
-function scoreHandCounts(counts, openMeldsCount, visibleCounts) {
+function scoreHandCounts(counts, openMeldsCount, visibleCounts, ctx) {
   const work = counts.slice();
   const visible = visibleCounts || EMPTY_VISIBLE;
   let score = openMeldsCount * OPEN_MELD_SCORE;
@@ -137,15 +160,17 @@ function scoreHandCounts(counts, openMeldsCount, visibleCounts) {
     if (c === 0) continue;
     const vis = visible[idx] || 0;
     const live = Math.max(0, 4 - vis - c);
+    const hkVal = hkHonorValue(idx, ctx);
     if (c === 4) {
-      score += CONCEALED_MELD_SCORE + 25;
+      score += CONCEALED_MELD_SCORE + 25 + hkVal * 40;
     } else if (c === 3) {
-      score += CONCEALED_MELD_SCORE;
+      score += CONCEALED_MELD_SCORE + hkVal * 40;
     } else if (c === 2) {
-      score += HONOR_PAIR_SCORE + live * 2;
+      score += HONOR_PAIR_SCORE + live * 2 + hkVal * 25;
       pairs += 1;
     } else {
-      score += isolatedHonorValue(vis, c);
+      const baseHonor = isolatedHonorValue(vis, c);
+      score += live > 0 ? baseHonor + hkVal * 11 : baseHonor;
     }
   }
 
@@ -162,12 +187,12 @@ function discardTieBreak(index) {
   return 1 + distFromEdge;
 }
 
-function bestPostClaimScore(countsAfterClaim, openMeldsCount, visibleCounts) {
+function bestPostClaimScore(countsAfterClaim, openMeldsCount, visibleCounts, ctx) {
   let best = -Infinity;
   for (let idx = 0; idx < KIND_COUNT; idx++) {
     if (countsAfterClaim[idx] <= 0) continue;
     countsAfterClaim[idx] -= 1;
-    const s = scoreHandCounts(countsAfterClaim, openMeldsCount, visibleCounts);
+    const s = scoreHandCounts(countsAfterClaim, openMeldsCount, visibleCounts, ctx);
     countsAfterClaim[idx] += 1;
     if (s > best) best = s;
   }
@@ -215,13 +240,14 @@ function chooseSelfAction({ selfActions }) {
  * @param {number[]} [params.visibleCounts]
  * @returns {{ type: 'win'|'kong'|'pong'|'chi'|'pass', kind?: string, index?: number, tileIds?: number[] }}
  */
-function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visibleCounts }) {
+function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visibleCounts, ctx }) {
   if (!claims) return { type: 'pass' };
   if (claims.canWin) return { type: 'win' };
 
+  const playableHand = handTiles.filter((t) => !isBonusTile(t));
   const handIdToIndex = new Map();
-  for (let i = 0; i < handTiles.length; i++) {
-    handIdToIndex.set(handTiles[i].id, handTiles[i].index);
+  for (let i = 0; i < playableHand.length; i++) {
+    handIdToIndex.set(playableHand[i].id, playableHand[i].index);
   }
 
   if (
@@ -238,16 +264,16 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
     };
   }
 
-  const counts = countByIndex(handTiles);
+  const counts = countByIndex(playableHand);
   const openCount = openMelds.length;
-  const baseScore = scoreHandCounts(counts, openCount, visibleCounts);
+  const baseScore = scoreHandCounts(counts, openCount, visibleCounts, ctx);
   let bestChoice = { type: 'pass' };
   let bestGain = -Infinity;
 
-  if (claims.canPong && discardedTile && counts[discardedTile.index] >= 2) {
+  if (claims.canPong && discardedTile && !isBonusTile(discardedTile) && counts[discardedTile.index] >= 2) {
     const nextCounts = counts.slice();
     nextCounts[discardedTile.index] -= 2;
-    const afterScore = bestPostClaimScore(nextCounts, openCount + 1, visibleCounts);
+    const afterScore = bestPostClaimScore(nextCounts, openCount + 1, visibleCounts, ctx);
     const gain = afterScore - baseScore;
     if (gain >= PONG_CLAIM_MIN_GAIN && gain > bestGain) {
       bestGain = gain;
@@ -265,7 +291,7 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
       const nextCounts = counts.slice();
       nextCounts[idxA] -= 1;
       nextCounts[idxB] -= 1;
-      const afterScore = bestPostClaimScore(nextCounts, openCount + 1, visibleCounts);
+      const afterScore = bestPostClaimScore(nextCounts, openCount + 1, visibleCounts, ctx);
       const gain = afterScore - baseScore;
       if (gain >= CHI_CLAIM_MIN_GAIN && gain > bestGain) {
         bestGain = gain;
@@ -280,27 +306,33 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
 /**
  * Picks a tileId from handTiles to discard, discarding isolated winds/dragons
  * and terminals first while preserving pairs, triplets, and adjacent suited tiles.
+ * In hk-old-style, dragons and seat/round winds receive a modest keep bonus.
  *
  * @param {object} params
- * @param {Array<{id: number, index: number}>} params.handTiles
+ * @param {Array<{id: number, index: number, suit?: string}>} params.handTiles
  * @param {Array<object>} [params.openMelds]
  * @param {number[]} [params.visibleCounts]
+ * @param {object} [params.ctx]
  * @returns {number} tileId present in handTiles
  */
-function chooseDiscard({ handTiles, openMelds = [], visibleCounts }) {
+function chooseDiscard({ handTiles, openMelds = [], visibleCounts, ctx }) {
   if (!Array.isArray(handTiles) || handTiles.length === 0) {
     throw new Error('Cannot choose discard from an empty hand');
   }
-  if (handTiles.length === 1) {
+  const playableHand = handTiles.filter((t) => !isBonusTile(t));
+  if (playableHand.length === 0) {
     return handTiles[0].id;
   }
+  if (playableHand.length === 1) {
+    return playableHand[0].id;
+  }
 
-  const counts = countByIndex(handTiles);
+  const counts = countByIndex(playableHand);
   const openCount = openMelds.length;
   const bestTileByIndex = new Map();
 
-  for (let i = 0; i < handTiles.length; i++) {
-    const t = handTiles[i];
+  for (let i = 0; i < playableHand.length; i++) {
+    const t = playableHand[i];
     const prev = bestTileByIndex.get(t.index);
     if (prev === undefined || t.id < prev) {
       bestTileByIndex.set(t.index, t.id);
@@ -309,11 +341,11 @@ function chooseDiscard({ handTiles, openMelds = [], visibleCounts }) {
 
   let bestScore = -Infinity;
   let bestTie = Infinity;
-  let bestTileId = handTiles[0].id;
+  let bestTileId = playableHand[0].id;
 
   for (const [idx, tileId] of bestTileByIndex.entries()) {
     counts[idx] -= 1;
-    const remainingScore = scoreHandCounts(counts, openCount, visibleCounts);
+    const remainingScore = scoreHandCounts(counts, openCount, visibleCounts, ctx);
     counts[idx] += 1;
 
     const tie = discardTieBreak(idx);

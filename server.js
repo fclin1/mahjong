@@ -5,6 +5,8 @@ const path = require('path');
 const express = require('express');
 const { Server } = require('socket.io');
 const { TOTAL_TILES, KIND_COUNT } = require('./game/tiles');
+const { HK_MIN_FAN_OPTIONS, HK_MAX_FAN_OPTIONS } = require('./game/rules');
+const { HK_SCORING_GUIDE, HK_PAYOUT_TABLE, STARTING_POINTS } = require('./game/hkScoring');
 const { createEngine } = require('./game/engine');
 
 const DEFAULT_PORT = 3000;
@@ -66,6 +68,16 @@ function createServerApp(options = {}) {
 
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ ok: true });
+  });
+
+  app.get('/api/guide/hk-old-style', (_req, res) => {
+    res.status(200).json({
+      guide: HK_SCORING_GUIDE,
+      payoutTable: HK_PAYOUT_TABLE,
+      minFanOptions: HK_MIN_FAN_OPTIONS,
+      maxFanOptions: HK_MAX_FAN_OPTIONS,
+      startingPoints: STARTING_POINTS,
+    });
   });
 
   // Strictly expose only public/ — never repo root, game/, docs/, or tasks/.
@@ -175,6 +187,37 @@ function createServerApp(options = {}) {
       emitRoomState(res.room);
     });
 
+    socket.on('room:setConfig', (payload, ack) => {
+      if (!isPlainObject(payload)) {
+        safeAck(ack, { ok: false, code: 'INVALID_INPUT', message: 'Invalid config payload.' });
+        return;
+      }
+      if (payload.variant !== undefined && typeof payload.variant !== 'string') {
+        safeAck(ack, { ok: false, code: 'INVALID_CONFIG', message: 'Variant must be a string.' });
+        return;
+      }
+      if (payload.minFan !== undefined && !Number.isInteger(payload.minFan)) {
+        safeAck(ack, { ok: false, code: 'INVALID_CONFIG', message: 'minFan must be an integer.' });
+        return;
+      }
+      if (payload.maxFan !== undefined && !Number.isInteger(payload.maxFan)) {
+        safeAck(ack, { ok: false, code: 'INVALID_CONFIG', message: 'maxFan must be an integer.' });
+        return;
+      }
+      const res = engine.setRoomConfig({
+        socketId: socket.id,
+        variant: payload.variant,
+        minFan: payload.minFan,
+        maxFan: payload.maxFan,
+      });
+      if (!res.ok) {
+        safeAck(ack, res);
+        return;
+      }
+      safeAck(ack, { ok: true, config: res.config });
+      emitRoomState(res.room);
+    });
+
     socket.on('room:leave', (payload, ack) => {
       if (payload !== undefined && payload !== null && !isPlainObject(payload)) {
         safeAck(ack, { ok: false, code: 'INVALID_INPUT', message: 'Invalid leave payload.' });
@@ -256,6 +299,20 @@ function createServerApp(options = {}) {
         return;
       }
       const res = engine.playAgain({ socketId: socket.id });
+      if (!res.ok) {
+        safeAck(ack, res);
+        return;
+      }
+      safeAck(ack, { ok: true });
+      emitRoomState(res.room);
+    });
+
+    socket.on('room:newMatch', (payload, ack) => {
+      if (payload !== undefined && payload !== null && !isPlainObject(payload)) {
+        safeAck(ack, { ok: false, code: 'INVALID_INPUT', message: 'Invalid newMatch payload.' });
+        return;
+      }
+      const res = engine.newMatch({ socketId: socket.id });
       if (!res.ok) {
         safeAck(ack, res);
         return;
