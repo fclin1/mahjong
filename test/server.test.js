@@ -24,18 +24,31 @@ test('HTTP server serves public/ only and exposes /healthz', async (t) => {
   const rulesRes = await fetch(`${baseUrl}/game/rules.js`);
   assert.equal(rulesRes.status, 404);
 
-  const specRes = await fetch(`${baseUrl}/SPEC.md`);
+  const specRes = await fetch(`${baseUrl}/docs/specs/SPEC.md`);
   assert.equal(specRes.status, 404);
 
-  const todoRes = await fetch(`${baseUrl}/tasks/todo.md`);
+  const todoRes = await fetch(`${baseUrl}/docs/tasks/todo.md`);
   assert.equal(todoRes.status, 404);
 
   const pkgRes = await fetch(`${baseUrl}/package.json`);
   assert.equal(pkgRes.status, 404);
 
-  // GET / serves public/index.html (200 once frontend creates it, never a directory listing or 500)
+  // GET / serves public/index.html and static assets resolve cleanly under css/, js/, and assets/
   const rootRes = await fetch(`${baseUrl}/`);
   assert.equal(rootRes.status, 200);
+
+  for (const assetPath of [
+    '/css/style.css',
+    '/js/tiles.js',
+    '/js/audio.js',
+    '/js/game.js',
+    '/assets/tabletop.webp',
+    '/assets/tiles/0.webp',
+    '/assets/tiles/back.webp',
+  ]) {
+    const res = await fetch(`${baseUrl}${assetPath}`);
+    assert.equal(res.status, 200, `expected 200 for ${assetPath}`);
+  }
 
   // Read-only HK scoring guide endpoint matches hkScoring single source of truth
   const guideRes = await fetch(`${baseUrl}/api/guide/hk-old-style`);

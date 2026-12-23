@@ -1,6 +1,6 @@
 # Spec: Multiplayer Mahjong Web App — V1
 
-Source intent: [mahjong-v1.md](docs/intent/mahjong-v1.md)
+Source intent: [mahjong-v1.md](../intent/mahjong-v1.md)
 
 ## Objective
 

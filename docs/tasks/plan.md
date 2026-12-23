@@ -1,7 +1,7 @@
 # Implementation Plan: Multiplayer Mahjong Web App — V1
 
-Source spec: [SPEC.md](../SPEC.md)
-Source intent: [mahjong-v1.md](../docs/intent/mahjong-v1.md)
+Source spec: [SPEC.md](../specs/SPEC.md)
+Source intent: [mahjong-v1.md](../intent/mahjong-v1.md)
 Task list target: [todo.md](todo.md)
 
 ## Overview

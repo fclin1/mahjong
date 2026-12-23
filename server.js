@@ -80,7 +80,7 @@ function createServerApp(options = {}) {
     });
   });
 
-  // Strictly expose only public/ — never repo root, game/, docs/, or tasks/.
+  // Strictly expose only public/ — never repo root, game/, or docs/.
   app.use(
     express.static(path.join(__dirname, 'public'), {
       dotfiles: 'ignore',

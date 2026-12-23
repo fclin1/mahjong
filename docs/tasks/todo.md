@@ -1,6 +1,6 @@
 # Task List: Multiplayer Mahjong Web App — V1
 
-Plan: [plan.md](plan.md) | Spec: [../SPEC.md](../SPEC.md)
+Plan: [plan.md](plan.md) | Spec: [SPEC.md](../specs/SPEC.md)
 
 ## Phase 1: Foundation & Pure Game Core
 

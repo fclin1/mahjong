@@ -25,7 +25,21 @@ npm test
 Syntax check all backend and frontend modules:
 
 ```bash
-node --check server.js game/tiles.js game/rules.js game/bot.js game/engine.js public/tiles.js public/game.js
+node --check server.js game/tiles.js game/hkScoring.js game/rules.js game/bot.js game/engine.js public/js/tiles.js public/js/audio.js public/js/game.js
+```
+
+## Project Structure
+
+```text
+server.js              # Express static server (public/ only) + Socket.IO transport
+game/                  # Pure rules, HK scoring, bot heuristics, and game state machine
+public/
+  index.html           # Single-page lobby & tabletop shell
+  css/style.css        # Tabletop layout, skins, and animations
+  js/                  # tiles.js, audio.js, game.js
+  assets/              # Classic WebP tabletop & tile sprites
+test/                  # Node built-in test runner suite (node --test)
+docs/                  # Intent, specs, and task plans
 ```
 
 ## Sharing with Friends (Cloudflare Tunnel)
