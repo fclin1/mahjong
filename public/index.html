@@ -333,6 +333,15 @@
 
           <!-- Player's auto-sorted closed hand (drawnTileId separated right by 12px gap) -->
           <div id="my-hand" class="my-hand" role="group" aria-label="Your hand tiles"></div>
+
+          <!-- Translucent lower-right HK live fan tracker -->
+          <aside id="hk-fan-tracker" class="hk-fan-tracker hidden" aria-label="Live Hong Kong fan tracker">
+            <div class="ft-header">
+              <span class="ft-title">Fan</span>
+              <span id="ft-total" class="ft-total">0 / 3F</span>
+            </div>
+            <ul id="ft-list" class="ft-list"></ul>
+          </aside>
         </section>
       </div>
 
@@ -430,6 +439,21 @@
               <button id="style-photo-btn" class="variant-btn is-active" type="button" role="radio" aria-checked="true">Photo</button>
               <button id="style-classic-btn" class="variant-btn" type="button" role="radio" aria-checked="false">Classic</button>
             </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-copy">
+              <div class="settings-label">HK Fan Tracker</div>
+              <p class="settings-desc">Show live locked fan and on-track hints in Hong Kong mode</p>
+            </div>
+            <button
+              id="settings-fan-tracker-toggle"
+              class="btn btn-secondary btn-sm"
+              type="button"
+              aria-pressed="true"
+              aria-label="Hide HK fan tracker"
+              title="Toggle HK fan tracker"
+            >On</button>
           </div>
         </div>
       </div>

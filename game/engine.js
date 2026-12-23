@@ -23,6 +23,7 @@ const {
 const {
   STARTING_POINTS,
   evaluateHkHand,
+  evaluateLiveHkFan,
   computeRoundPayout,
 } = require('./hkScoring');
 const { chooseSelfAction, chooseClaim, chooseDiscard } = require('./bot');
@@ -1263,6 +1264,18 @@ function createEngine(options = {}) {
       hand: mySeat ? sortTiles(mySeat.hand).map(cloneTile) : [],
       drawnTileId: mySeat ? mySeat.drawnTileId : null,
       availableActions: computeAvailableActionsForSeat(room, seatIndex),
+      hkLiveFan:
+        hk && mySeat && room.phase !== 'LOBBY'
+          ? evaluateLiveHkFan({
+              closedTiles: mySeat.hand,
+              openMelds: mySeat.openMelds,
+              flowers: mySeat.flowers,
+              seatWind: seatWindOf(room, seatIndex),
+              roundWind: room.roundWind,
+              minFan: room.config.minFan,
+              maxFan: room.config.maxFan,
+            })
+          : null,
       claimSubmitted: Boolean(
         room.phase === 'CLAIM_WINDOW' &&
         room.claimState &&

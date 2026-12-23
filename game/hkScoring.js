@@ -591,11 +591,252 @@ function computeRoundPayout({ winnerSeat, discarderSeat, winType, cappedFan }) {
   return deltas;
 }
 
+/**
+ * Evaluates live guaranteed ("locked") fan and provisional ("on-track") hints
+ * for a single player's in-progress Hong Kong Old Style hand.
+ * Reuses the exact flower, dragon, wind, and limit-hand rules from end-of-round scoring.
+ *
+ * @param {object} params
+ * @param {Array<{id?: number, index: number, suit?: string}>} [params.closedTiles]
+ * @param {Array<object>} [params.openMelds]
+ * @param {Array<{suit: string, value: number}>} [params.flowers]
+ * @param {number|string} [params.seatWind]
+ * @param {number|string} [params.roundWind]
+ * @param {number} [params.minFan]
+ * @param {number} [params.maxFan]
+ */
+function evaluateLiveHkFan({
+  closedTiles = [],
+  openMelds = [],
+  flowers = [],
+  seatWind = 0,
+  roundWind = 0,
+  minFan = 3,
+  maxFan = 10,
+}) {
+  const effectiveMax = clampMaxFan(maxFan);
+  const effectiveMin = Number.isInteger(minFan) ? Math.max(0, minFan) : 3;
+  const seatWindIdx = parseWindIndex(seatWind);
+  const roundWindIdx = parseWindIndex(roundWind);
+  const normalizedOpen = Array.isArray(openMelds) ? openMelds.map(normalizeOpenMeld) : [];
+  const playableClosed = Array.isArray(closedTiles)
+    ? closedTiles.filter((t) => !isBonusTile(t))
+    : [];
+
+  const lockedItems = [];
+  const hintItems = [];
+
+  // 1. Flowers & Seasons (No Flowers is provisional until you actually win empty)
+  const flowerItems = evaluateFlowers(flowers, seatWindIdx);
+  for (const item of flowerItems) {
+    if (item.id === 'no_flowers') {
+      hintItems.push({
+        id: item.id,
+        name: 'No Flowers',
+        zh: item.zh,
+        fan: item.fan,
+        locked: false,
+        note: 'if empty',
+      });
+    } else {
+      const shortName =
+        item.id === 'seat_flower'
+          ? 'Seat Flower'
+          : item.id === 'seat_season'
+            ? 'Seat Season'
+            : item.id === 'all_eight_flowers'
+              ? 'All 8 Bonus'
+              : item.name;
+      lockedItems.push({
+        id: item.id,
+        name: shortName,
+        zh: item.zh,
+        fan: item.fan,
+        locked: true,
+        note: item.note,
+      });
+    }
+  }
+
+  // 2. Meld-locked limits & confirmed Pong/Kong fan
+  let windMeldCount = 0;
+  let dragonMeldCount = 0;
+  let kongCount = 0;
+  let hasChiMeld = false;
+  let hasPongOrKongMeld = false;
+
+  for (const m of normalizedOpen) {
+    if (m.type === 'chi') {
+      hasChiMeld = true;
+      continue;
+    }
+    hasPongOrKongMeld = true;
+    if (m.isKong) kongCount += 1;
+    const head = m.indices[0];
+    if (isWind(head)) windMeldCount += 1;
+    if (isDragon(head)) dragonMeldCount += 1;
+  }
+
+  let limitLocked = null;
+  if (windMeldCount === 4) {
+    limitLocked = makeLimitItem(findLimitById('big_four_winds'));
+  } else if (kongCount === 4) {
+    limitLocked = makeLimitItem(findLimitById('four_kongs'));
+  } else if (dragonMeldCount === 3) {
+    limitLocked = makeLimitItem(findLimitById('big_three_dragons'));
+  }
+
+  if (limitLocked) {
+    lockedItems.unshift({
+      id: limitLocked.id,
+      name: limitLocked.name,
+      zh: limitLocked.zh,
+      fan: limitLocked.fan,
+      locked: true,
+      note: 'Limit',
+    });
+  } else {
+    for (const m of normalizedOpen) {
+      if (m.type === 'chi') continue;
+      const head = m.indices[0];
+      if (isDragon(head)) {
+        lockedItems.push({
+          id: 'dragon_pong',
+          name: DRAGON_LABELS[head],
+          zh: '三元牌',
+          fan: 1,
+          locked: true,
+          note: m.isKong ? 'Kong' : 'Pong',
+        });
+      } else if (isWind(head)) {
+        const wIdx = head - 27;
+        if (wIdx === roundWindIdx) {
+          lockedItems.push({
+            id: 'round_wind',
+            name: `Round ${WIND_LABELS[wIdx]}`,
+            zh: '圈風',
+            fan: 1,
+            locked: true,
+            note: m.isKong ? 'Kong' : 'Pong',
+          });
+        }
+        if (wIdx === seatWindIdx) {
+          lockedItems.push({
+            id: 'seat_wind',
+            name: `Seat ${WIND_LABELS[wIdx]}`,
+            zh: '門風',
+            fan: 1,
+            locked: true,
+            note: m.isKong ? 'Kong' : 'Pong',
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Provisional "on-track" hints (non-guaranteed until winning hand is complete)
+  if (!limitLocked) {
+    const isConcealed =
+      Array.isArray(openMelds) &&
+      openMelds.every((m) => m.type === 'kong' && m.kongKind === 'concealed');
+    if (isConcealed) {
+      hintItems.push({
+        id: 'concealed_hand',
+        name: 'Concealed',
+        zh: '門前清',
+        fan: 1,
+        locked: false,
+        note: 'keep closed',
+      });
+    }
+
+    if (!hasChiMeld) {
+      hintItems.push({
+        id: 'all_pongs',
+        name: 'All Pongs',
+        zh: '對對胡',
+        fan: 3,
+        locked: false,
+        note: 'no chi',
+      });
+    }
+    if (!hasPongOrKongMeld) {
+      hintItems.push({
+        id: 'common_hand',
+        name: 'All Chows',
+        zh: '平胡',
+        fan: 1,
+        locked: false,
+        note: 'all chi',
+      });
+    }
+
+    const numberedSuits = new Set();
+    let hasHonor = false;
+    const trackIdx = (idx) => {
+      if (isNumberedSuit(idx)) numberedSuits.add(Math.floor(idx / 9));
+      else if (isHonor(idx)) hasHonor = true;
+    };
+    for (const m of normalizedOpen) {
+      for (const idx of m.indices) trackIdx(idx);
+    }
+    for (const t of playableClosed) {
+      if (t && Number.isInteger(t.index)) trackIdx(t.index);
+    }
+
+    if (playableClosed.length > 0 || normalizedOpen.length > 0) {
+      if (numberedSuits.size === 0 && hasHonor) {
+        hintItems.push({
+          id: 'all_honors',
+          name: 'All Honors',
+          zh: '字一色',
+          fan: 10,
+          locked: false,
+          note: 'limit',
+        });
+      } else if (numberedSuits.size === 1 && !hasHonor) {
+        hintItems.push({
+          id: 'full_flush',
+          name: 'Full Flush',
+          zh: '清一色',
+          fan: 7,
+          locked: false,
+          note: '1 suit',
+        });
+      } else if (numberedSuits.size === 1 && hasHonor) {
+        hintItems.push({
+          id: 'half_flush',
+          name: 'Half Flush',
+          zh: '混一色',
+          fan: 3,
+          locked: false,
+          note: '1 suit+H',
+        });
+      }
+    }
+  }
+
+  const rawLocked = limitLocked
+    ? limitLocked.fan
+    : lockedItems.reduce((sum, item) => sum + item.fan, 0);
+  const lockedFan = Math.min(rawLocked, effectiveMax);
+
+  return {
+    lockedFan,
+    minFan: effectiveMin,
+    maxFan: effectiveMax,
+    meetsMinFan: lockedFan >= effectiveMin,
+    isLimit: Boolean(limitLocked),
+    items: lockedItems.concat(hintItems),
+  };
+}
+
 module.exports = {
   HK_PAYOUT_TABLE,
   HK_SCORING_GUIDE,
   STARTING_POINTS,
   isThirteenOrphans,
   evaluateHkHand,
+  evaluateLiveHkFan,
   computeRoundPayout,
 };

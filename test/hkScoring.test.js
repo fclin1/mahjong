@@ -9,6 +9,7 @@ const {
   STARTING_POINTS,
   isThirteenOrphans,
   evaluateHkHand,
+  evaluateLiveHkFan,
   computeRoundPayout,
 } = require('../game/hkScoring');
 
@@ -415,6 +416,68 @@ describe('game/hkScoring', () => {
 
       const dr = computeRoundPayout({ winnerSeat: null, discarderSeat: null, winType: 'draw', cappedFan: 0 });
       assert.deepEqual(dr, [0, 0, 0, 0]);
+    });
+  });
+
+  describe('evaluateLiveHkFan', () => {
+    it('tracks locked Seat Flower/Season, Double East, and Dragon Pong vs minFan', () => {
+      const live = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1, 2, 3, 4]),
+        openMelds: [openPong(27), openPong(31)], // East + Red Dragon
+        flowers: [bonusTile(34), bonusTile(38)], // F1 + S1 (matches East = seatWind 0)
+        seatWind: 0,
+        roundWind: 0,
+        minFan: 3,
+        maxFan: 10,
+      });
+      // F1 (+1) + S1 (+1) + Round E (+1) + Seat E (+1) + Red Dragon (+1) = 5 locked
+      assert.equal(live.lockedFan, 5);
+      assert.equal(live.meetsMinFan, true);
+      assert.equal(live.isLimit, false);
+      const lockedIds = live.items.filter((x) => x.locked).map((x) => x.id);
+      assert.deepEqual(lockedIds, ['seat_flower', 'seat_season', 'round_wind', 'seat_wind', 'dragon_pong']);
+      assert.equal(live.items.find((x) => x.id === 'dragon_pong').name, 'Red Dragon');
+      const hintIds = live.items.filter((x) => !x.locked).map((x) => x.id);
+      assert.ok(hintIds.includes('all_pongs'));
+      assert.ok(hintIds.includes('half_flush'));
+      assert.ok(!hintIds.includes('concealed_hand'));
+    });
+
+    it('treats No Flowers, Concealed, All Chows, and Full Flush as provisional hints', () => {
+      const live = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 3, 3]),
+        openMelds: [],
+        flowers: [],
+        seatWind: 1,
+        roundWind: 0,
+        minFan: 3,
+        maxFan: 10,
+      });
+      assert.equal(live.lockedFan, 0);
+      assert.equal(live.meetsMinFan, false);
+      const hintIds = live.items.filter((x) => !x.locked).map((x) => x.id);
+      assert.ok(hintIds.includes('no_flowers'));
+      assert.ok(hintIds.includes('concealed_hand'));
+      assert.ok(hintIds.includes('all_pongs'));
+      assert.ok(hintIds.includes('common_hand'));
+      assert.ok(hintIds.includes('full_flush'));
+    });
+
+    it('locks Big Three Dragons limit and caps at maxFan', () => {
+      const live = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1, 2, 3, 4]),
+        openMelds: [openPong(31), openPong(32), openPong(33)],
+        flowers: [],
+        seatWind: 0,
+        roundWind: 0,
+        minFan: 3,
+        maxFan: 8,
+      });
+      assert.equal(live.isLimit, true);
+      assert.equal(live.lockedFan, 8);
+      assert.equal(live.meetsMinFan, true);
+      assert.equal(live.items[0].id, 'big_three_dragons');
+      assert.equal(live.items[0].locked, true);
     });
   });
 });

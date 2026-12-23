@@ -3,6 +3,7 @@
 (function () {
   const SESSION_KEY = 'mahjong:v1:session';
   const VISUAL_STYLE_KEY = 'mahjong:v1:visualStyle';
+  const FAN_TRACKER_KEY = 'mahjong:v1:showFanTracker';
   const CLAIM_DURATION_MS = 15000;
   const CALLOUT_DURATION_MS = 1200;
   const WINDS = Object.freeze(['E', 'S', 'W', 'N']);
@@ -146,6 +147,11 @@
     settingsSoundToggle: $('settings-sound-toggle'),
     stylePhotoBtn: $('style-photo-btn'),
     styleClassicBtn: $('style-classic-btn'),
+    settingsFanTrackerToggle: $('settings-fan-tracker-toggle'),
+
+    hkFanTracker: $('hk-fan-tracker'),
+    ftTotal: $('ft-total'),
+    ftList: $('ft-list'),
 
     hkGuideModal: $('hk-guide-modal'),
     hkGuideActiveRules: $('hk-guide-active-rules'),
@@ -216,6 +222,7 @@
     pendingNewFlowerIds: new Set(),
     pendingBonusRedraw: false,
     flowerDrawTimer: null,
+    showFanTracker: loadShowFanTracker(),
   };
 
   // Same-origin Socket.IO connection (no hardcoded hostnames/ports)
@@ -434,6 +441,90 @@
     applyVisualStyle(next, true);
   }
 
+  function loadShowFanTracker() {
+    try {
+      const saved = window.localStorage.getItem(FAN_TRACKER_KEY);
+      return saved === 'false' ? false : true;
+    } catch {
+      return true;
+    }
+  }
+
+  function saveShowFanTracker(show) {
+    try {
+      window.localStorage.setItem(FAN_TRACKER_KEY, show ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function updateFanTrackerToggleUI() {
+    const btn = el.settingsFanTrackerToggle;
+    if (!btn) return;
+    const on = Boolean(app.showFanTracker);
+    btn.textContent = on ? 'On' : 'Off';
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'Hide HK fan tracker' : 'Show HK fan tracker');
+    btn.classList.toggle('btn-secondary', on);
+    btn.classList.toggle('btn-ghost', !on);
+  }
+
+  function handleFanTrackerToggle() {
+    app.showFanTracker = !app.showFanTracker;
+    saveShowFanTracker(app.showFanTracker);
+    updateFanTrackerToggleUI();
+    renderFanTracker();
+  }
+
+  function renderFanTracker() {
+    if (!el.hkFanTracker || !el.ftTotal || !el.ftList) return;
+    const state = app.state;
+    const live = state && state.hkLiveFan;
+    const visible = Boolean(
+      state &&
+        isHkMode(state) &&
+        state.phase !== 'LOBBY' &&
+        app.showFanTracker &&
+        live
+    );
+    el.hkFanTracker.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const lockedFan = typeof live.lockedFan === 'number' ? live.lockedFan : 0;
+    const minFan = typeof live.minFan === 'number' ? live.minFan : 3;
+    if (live.isLimit) {
+      el.ftTotal.textContent = `Limit (${lockedFan}F)`;
+    } else if (live.meetsMinFan) {
+      el.ftTotal.textContent = `${lockedFan} / ${minFan}F ✓`;
+    } else {
+      el.ftTotal.textContent = `${lockedFan} / ${minFan}F`;
+    }
+    el.ftTotal.classList.toggle('is-met', Boolean(live.meetsMinFan && !live.isLimit));
+    el.ftTotal.classList.toggle('is-limit', Boolean(live.isLimit));
+
+    clearChildren(el.ftList);
+    const items = Array.isArray(live.items) ? live.items : [];
+    if (items.length === 0) {
+      el.ftList.appendChild(makeEl('li', 'ft-empty', 'No locked fan yet'));
+      return;
+    }
+
+    for (const item of items) {
+      const li = makeEl('li', `ft-item ${item.locked ? 'is-locked' : 'is-hint'}`);
+      const label = item.locked ? item.name : `${item.name}*`;
+      const nameSpan = makeEl('span', 'ft-name', label);
+      const tooltipParts = [item.name];
+      if (item.zh) tooltipParts.push(item.zh);
+      if (item.note) tooltipParts.push(`(${item.note})`);
+      if (!item.locked) tooltipParts.push('— provisional');
+      li.title = tooltipParts.join(' ');
+      const fanSpan = makeEl('span', 'ft-fan', `+${item.fan}F`);
+      li.appendChild(nameSpan);
+      li.appendChild(fanSpan);
+      el.ftList.appendChild(li);
+    }
+  }
+
   function isSettingsOpen() {
     return Boolean(el.settingsModal && !el.settingsModal.classList.contains('hidden'));
   }
@@ -441,6 +532,7 @@
   function openSettings() {
     if (!el.settingsModal) return;
     updateSoundButtons();
+    updateFanTrackerToggleUI();
     applyVisualStyle(document.documentElement.dataset.visualStyle || 'photo', false);
     el.settingsModal.classList.remove('hidden');
   }
@@ -991,6 +1083,7 @@
     renderActionBar();
     renderComboPicker();
     renderHand();
+    renderFanTracker();
     app.pendingNewFlowerIds.clear();
     applyMatchHighlights();
     syncClaimCountdown();
@@ -2296,6 +2389,9 @@
   if (el.styleClassicBtn) {
     el.styleClassicBtn.addEventListener('click', () => handleVisualStyleChange('classic'));
   }
+  if (el.settingsFanTrackerToggle) {
+    el.settingsFanTrackerToggle.addEventListener('click', handleFanTrackerToggle);
+  }
 
   el.createRoomBtn.addEventListener('click', handleCreateRoom);
   el.joinRoomForm.addEventListener('submit', handleJoinRoom);
@@ -2586,5 +2682,6 @@
   applyVisualStyle(loadVisualStyle(), false);
   updateConnectionPills(socket.connected ? 'connected' : 'connecting');
   updateSoundButtons();
+  updateFanTrackerToggleUI();
   renderLobby();
 })();
