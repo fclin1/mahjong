@@ -1047,26 +1047,35 @@
     el.title = label;
     el.setAttribute('aria-label', label);
 
-    const svg = createBaseSvg();
-    drawTileFaceBase(svg, label);
+    const img = document.createElement('img');
+    img.className = 'mj-tile-img';
+    img.src = `/assets/tiles/${index}.webp`;
+    img.alt = label;
+    img.draggable = false;
+    img.decoding = 'async';
+    img.addEventListener('error', () => {
+      if (img.parentNode !== el) return;
+      const svg = createBaseSvg();
+      drawTileFaceBase(svg, label);
+      if (index <= 8) {
+        drawWan(svg, index + 1);
+      } else if (index <= 17) {
+        drawTong(svg, index - 8);
+      } else if (index <= 26) {
+        drawSuo(svg, index - 17);
+      } else if (index <= 30) {
+        drawWind(svg, index - 26);
+      } else if (index <= 33) {
+        drawDragon(svg, index - 30);
+      } else if (index <= 37) {
+        drawFlower(svg, index - 33);
+      } else {
+        drawSeason(svg, index - 37);
+      }
+      el.replaceChild(svg, img);
+    }, { once: true });
 
-    if (index <= 8) {
-      drawWan(svg, index + 1);
-    } else if (index <= 17) {
-      drawTong(svg, index - 8);
-    } else if (index <= 26) {
-      drawSuo(svg, index - 17);
-    } else if (index <= 30) {
-      drawWind(svg, index - 26);
-    } else if (index <= 33) {
-      drawDragon(svg, index - 30);
-    } else if (index <= 37) {
-      drawFlower(svg, index - 33);
-    } else {
-      drawSeason(svg, index - 37);
-    }
-
-    el.appendChild(svg);
+    el.appendChild(img);
     return el;
   }
 
@@ -1075,10 +1084,38 @@
     applyTileClasses(el, opts, 'mj-tile-back');
     el.setAttribute('aria-label', 'Face-down tile');
 
-    const svg = createBaseSvg();
-    drawTileBackArt(svg);
-    el.appendChild(svg);
+    const img = document.createElement('img');
+    img.className = 'mj-tile-img';
+    img.src = '/assets/tiles/back.webp';
+    img.alt = 'Face-down tile';
+    img.draggable = false;
+    img.decoding = 'async';
+    img.addEventListener('error', () => {
+      if (img.parentNode !== el) return;
+      const svg = createBaseSvg();
+      drawTileBackArt(svg);
+      el.replaceChild(svg, img);
+    }, { once: true });
+
+    el.appendChild(img);
     return el;
+  }
+
+  // Warm the browser cache in the background so first draw/claim never flickers
+  if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    const preload = () => {
+      for (let i = 0; i < ALL_TILE_COUNT; i++) {
+        const pre = new Image();
+        pre.src = `/assets/tiles/${i}.webp`;
+      }
+      const back = new Image();
+      back.src = '/assets/tiles/back.webp';
+    };
+    if (document.readyState === 'complete') {
+      setTimeout(preload, 120);
+    } else {
+      window.addEventListener('load', () => setTimeout(preload, 120), { once: true });
+    }
   }
 
   window.MahjongTiles = Object.freeze({

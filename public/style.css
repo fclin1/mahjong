@@ -857,6 +857,13 @@ body {
   width: 100%;
   overflow: hidden;
   padding: var(--sp-2);
+  background-color: var(--felt-edge);
+  background-image:
+    url('/assets/tabletop.webp'),
+    radial-gradient(ellipse 85% 75% at 50% 45%, var(--felt-center) 0%, var(--felt-mid) 52%, var(--felt-edge) 88%, var(--felt-deep) 100%);
+  background-position: center center;
+  background-size: 100% 100%, 100% 100%;
+  background-repeat: no-repeat;
 }
 
 .table-grid {
@@ -1784,16 +1791,25 @@ body {
   width: var(--tile-w);
   height: var(--tile-h);
   flex: 0 0 auto;
-  border-radius: 6px;
+  border-radius: 7%;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.3);
   user-select: none;
   -webkit-user-select: none;
   transition: transform 110ms ease, box-shadow 110ms ease, filter 110ms ease;
 }
 
-.mj-tile svg {
+.mj-tile svg,
+.mj-tile .mj-tile-img {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.mj-tile .mj-tile-img {
+  object-fit: cover;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 .mj-tile.mini,
@@ -2484,6 +2500,8 @@ body {
     overflow-y: auto;
     overflow-x: hidden;
     padding: var(--sp-2) var(--sp-2) 24px;
+    background-size: cover, 100% 100%;
+    background-attachment: fixed;
   }
 
   .table-grid {
