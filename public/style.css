@@ -2384,7 +2384,7 @@ body {
   border: 2px solid #f4a4b6;
   box-shadow: 0 0 22px rgba(217, 72, 98, 0.45);
   opacity: 0;
-  animation: fd-ring-expand 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fd-ring-expand 1600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .fd-stage.is-season .fd-ring {
@@ -2415,7 +2415,7 @@ body {
   background: radial-gradient(circle, #fff3f6 0%, #f08aa0 65%, #c93452 100%);
   box-shadow: 0 0 10px rgba(217, 72, 98, 0.55);
   opacity: 0;
-  animation: fd-spark-pop 860ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 60ms) forwards;
+  animation: fd-spark-pop 1450ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 60ms) forwards;
 }
 
 .fd-stage.is-season .fd-spark {
@@ -2440,7 +2440,7 @@ body {
   background: radial-gradient(circle at 50% 20%, rgba(36, 94, 70, 0.94) 0%, rgba(10, 32, 24, 0.96) 80%);
   border: 2px solid #f09bb0;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px rgba(217, 72, 98, 0.32);
-  animation: fd-card-pop 1500ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+  animation: fd-card-pop 2600ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
 
 .fd-stage.is-season .fd-card {
@@ -2479,7 +2479,7 @@ body {
 .fd-tiles .mj-tile {
   width: 68px;
   height: 91px;
-  animation: fd-tile-flip 480ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+  animation: fd-tile-flip 760ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
 }
 
 .fd-sub {
@@ -2492,12 +2492,12 @@ body {
 
 /* Strip pop-in & replacement hand-tile arrival */
 .flower-strip .mj-tile.is-flower-new {
-  animation: flower-strip-pop 680ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+  animation: flower-strip-pop 1150ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
   z-index: 4;
 }
 
 .my-hand .mj-tile.is-bonus-redraw {
-  animation: bonus-redraw-in 480ms cubic-bezier(0.2, 0.9, 0.25, 1) 460ms backwards;
+  animation: bonus-redraw-in 720ms cubic-bezier(0.2, 0.9, 0.25, 1) 750ms backwards;
 }
 
 @keyframes fd-ring-expand {
@@ -2519,9 +2519,9 @@ body {
 
 @keyframes fd-card-pop {
   0% { opacity: 0; transform: scale(0.76) translateY(14px); }
-  16% { opacity: 1; transform: scale(1.03) translateY(-2px); }
-  24% { opacity: 1; transform: scale(1) translateY(0); }
-  74% { opacity: 1; transform: scale(1) translateY(0); }
+  12% { opacity: 1; transform: scale(1.03) translateY(-2px); }
+  18% { opacity: 1; transform: scale(1) translateY(0); }
+  82% { opacity: 1; transform: scale(1) translateY(0); }
   100% { opacity: 0; transform: scale(0.94) translateY(28px); }
 }
 

@@ -1337,7 +1337,7 @@
     clearChildren(el.fdTiles);
     for (let i = 0; i < newFlowers.length; i++) {
       const tileNode = renderTileNode(newFlowers[i], {});
-      tileNode.style.animationDelay = `${i * 120}ms`;
+      tileNode.style.animationDelay = `${i * 180}ms`;
       el.fdTiles.appendChild(tileNode);
     }
 
@@ -1351,7 +1351,7 @@
       audio.bonusDraw(newFlowers.length);
     }
 
-    const duration = newFlowers.length > 1 ? 1850 : 1550;
+    const duration = newFlowers.length > 1 ? 3150 : 2650;
     app.flowerDrawTimer = setTimeout(() => {
       clearFlowerDrawAnimation();
     }, duration);
