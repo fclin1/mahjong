@@ -147,6 +147,7 @@
     settingsSoundToggle: $('settings-sound-toggle'),
     styleClassicBtn: $('style-classic-btn'),
     styleMinimalBtn: $('style-minimal-btn'),
+    settingsFanTrackerRow: $('settings-fan-tracker-row'),
     settingsFanTrackerToggle: $('settings-fan-tracker-toggle'),
 
     hkFanTracker: $('hk-fan-tracker'),
@@ -470,6 +471,10 @@
   }
 
   function updateFanTrackerToggleUI() {
+    if (el.settingsFanTrackerRow) {
+      const showRow = !app.state || isHkMode(app.state);
+      el.settingsFanTrackerRow.classList.toggle('hidden', !showRow);
+    }
     const btn = el.settingsFanTrackerToggle;
     if (!btn) return;
     const on = Boolean(app.showFanTracker);
@@ -2330,8 +2335,10 @@
       clearGameStartSequence();
       clearFlowerDrawAnimation();
       clearWinAnimation(false);
+      updateFanTrackerToggleUI();
       renderLobby();
     } else {
+      updateFanTrackerToggleUI();
       renderTable();
     }
   }
