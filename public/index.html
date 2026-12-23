@@ -39,21 +39,19 @@
           </div>
           <div class="lobby-header-actions">
             <button
-              id="sound-toggle-lobby"
-              class="btn btn-ghost btn-sm sound-toggle"
+              id="settings-btn-lobby"
+              class="btn btn-ghost btn-sm settings-btn"
               type="button"
-              aria-pressed="false"
-              aria-label="Mute sound effects"
-              title="Toggle sound effects"
+              aria-haspopup="dialog"
+              aria-controls="settings-modal"
+              aria-label="Settings"
+              title="Settings"
             >
-              <svg class="sound-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path class="sound-waves" d="M15.5 8.5a5 5 0 0 1 0 7"></path>
-                <path class="sound-waves" d="M19 5a10 10 0 0 1 0 14"></path>
-                <line class="sound-slash" x1="22" y1="9" x2="16" y2="15"></line>
-                <line class="sound-slash" x1="16" y1="9" x2="22" y2="15"></line>
+              <svg class="settings-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
               </svg>
-              <span class="sound-label">Sound</span>
+              <span>Settings</span>
             </button>
             <span id="conn-pill-lobby" class="conn-pill is-connecting" aria-live="polite">
               <span class="conn-dot" aria-hidden="true"></span>
@@ -217,21 +215,18 @@
           <button id="hk-guide-btn" class="btn btn-secondary btn-sm guide-btn hidden" type="button" aria-haspopup="dialog" aria-controls="hk-guide-modal">Guide</button>
           <div class="corner-tr-actions">
             <button
-              id="sound-toggle-table"
-              class="btn btn-ghost btn-sm sound-toggle sound-toggle-compact"
+              id="settings-btn-table"
+              class="btn btn-ghost btn-sm settings-btn settings-btn-icon"
               type="button"
-              aria-pressed="false"
-              aria-label="Mute sound effects"
-              title="Toggle sound effects"
+              aria-haspopup="dialog"
+              aria-controls="settings-modal"
+              aria-label="Settings"
+              title="Settings"
             >
-              <svg class="sound-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path class="sound-waves" d="M15.5 8.5a5 5 0 0 1 0 7"></path>
-                <path class="sound-waves" d="M19 5a10 10 0 0 1 0 14"></path>
-                <line class="sound-slash" x1="22" y1="9" x2="16" y2="15"></line>
-                <line class="sound-slash" x1="16" y1="9" x2="22" y2="15"></line>
+              <svg class="settings-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
               </svg>
-              <span class="sound-label">On</span>
             </button>
             <button id="table-leave-btn" class="btn btn-ghost btn-sm" type="button">Leave</button>
           </div>
@@ -341,6 +336,55 @@
         </section>
       </div>
     </main>
+
+    <!-- ================= SETTINGS MODAL ================= -->
+    <div id="settings-modal" class="modal-backdrop settings-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card settings-card">
+        <header class="guide-header">
+          <div>
+            <span class="modal-outcome-badge">Preferences</span>
+            <h2 id="settings-title">Settings</h2>
+          </div>
+          <button id="settings-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close settings">Close</button>
+        </header>
+        <div class="settings-body">
+          <div class="settings-row">
+            <div class="settings-copy">
+              <div class="settings-label">Sound Effects</div>
+              <p class="settings-desc">Classic Ivory tile clacks and callout chimes</p>
+            </div>
+            <button
+              id="settings-sound-toggle"
+              class="btn btn-secondary btn-sm sound-toggle"
+              type="button"
+              aria-pressed="false"
+              aria-label="Mute sound effects"
+              title="Toggle sound effects"
+            >
+              <svg class="sound-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path class="sound-waves" d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+                <path class="sound-waves" d="M19 5a10 10 0 0 1 0 14"></path>
+                <line class="sound-slash" x1="22" y1="9" x2="16" y2="15"></line>
+                <line class="sound-slash" x1="16" y1="9" x2="22" y2="15"></line>
+              </svg>
+              <span class="sound-label">On</span>
+            </button>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-copy">
+              <div class="settings-label">Visual Style</div>
+              <p class="settings-desc">Choose photorealistic resin tiles &amp; felt or crisp classic vectors</p>
+            </div>
+            <div class="variant-toggle settings-style-toggle" role="radiogroup" aria-label="Visual style">
+              <button id="style-photo-btn" class="variant-btn is-active" type="button" role="radio" aria-checked="true">Photo</button>
+              <button id="style-classic-btn" class="variant-btn" type="button" role="radio" aria-checked="false">Classic</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ================= HK SCORING GUIDE MODAL ================= -->
     <div id="hk-guide-modal" class="modal-backdrop guide-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hk-guide-title">

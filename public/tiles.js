@@ -1031,6 +1031,57 @@
     if (opts.clickable) el.classList.add('clickable');
   }
 
+  let visualStyle = 'photo';
+  let hasPreloaded = false;
+
+  function normalizeStyle(style) {
+    return style === 'classic' ? 'classic' : 'photo';
+  }
+
+  function preloadWebpAssets() {
+    if (hasPreloaded || typeof window === 'undefined' || typeof Image === 'undefined') return;
+    hasPreloaded = true;
+    for (let i = 0; i < ALL_TILE_COUNT; i++) {
+      const pre = new Image();
+      pre.src = `/assets/tiles/${i}.webp`;
+    }
+    const back = new Image();
+    back.src = '/assets/tiles/back.webp';
+  }
+
+  function getVisualStyle() {
+    return visualStyle;
+  }
+
+  function setVisualStyle(style) {
+    visualStyle = normalizeStyle(style);
+    if (visualStyle === 'photo') {
+      preloadWebpAssets();
+    }
+    return visualStyle;
+  }
+
+  function buildTileFaceSvg(index, label) {
+    const svg = createBaseSvg();
+    drawTileFaceBase(svg, label);
+    if (index <= 8) {
+      drawWan(svg, index + 1);
+    } else if (index <= 17) {
+      drawTong(svg, index - 8);
+    } else if (index <= 26) {
+      drawSuo(svg, index - 17);
+    } else if (index <= 30) {
+      drawWind(svg, index - 26);
+    } else if (index <= 33) {
+      drawDragon(svg, index - 30);
+    } else if (index <= 37) {
+      drawFlower(svg, index - 33);
+    } else {
+      drawSeason(svg, index - 37);
+    }
+    return svg;
+  }
+
   function renderTile(tile, opts) {
     const index = resolveTileIndex(tile);
     const label =
@@ -1047,6 +1098,11 @@
     el.title = label;
     el.setAttribute('aria-label', label);
 
+    if (visualStyle === 'classic') {
+      el.appendChild(buildTileFaceSvg(index, label));
+      return el;
+    }
+
     const img = document.createElement('img');
     img.className = 'mj-tile-img';
     img.src = `/assets/tiles/${index}.webp`;
@@ -1055,24 +1111,7 @@
     img.decoding = 'async';
     img.addEventListener('error', () => {
       if (img.parentNode !== el) return;
-      const svg = createBaseSvg();
-      drawTileFaceBase(svg, label);
-      if (index <= 8) {
-        drawWan(svg, index + 1);
-      } else if (index <= 17) {
-        drawTong(svg, index - 8);
-      } else if (index <= 26) {
-        drawSuo(svg, index - 17);
-      } else if (index <= 30) {
-        drawWind(svg, index - 26);
-      } else if (index <= 33) {
-        drawDragon(svg, index - 30);
-      } else if (index <= 37) {
-        drawFlower(svg, index - 33);
-      } else {
-        drawSeason(svg, index - 37);
-      }
-      el.replaceChild(svg, img);
+      el.replaceChild(buildTileFaceSvg(index, label), img);
     }, { once: true });
 
     el.appendChild(img);
@@ -1083,6 +1122,13 @@
     const el = document.createElement('div');
     applyTileClasses(el, opts, 'mj-tile-back');
     el.setAttribute('aria-label', 'Face-down tile');
+
+    if (visualStyle === 'classic') {
+      const svg = createBaseSvg();
+      drawTileBackArt(svg);
+      el.appendChild(svg);
+      return el;
+    }
 
     const img = document.createElement('img');
     img.className = 'mj-tile-img';
@@ -1101,26 +1147,30 @@
     return el;
   }
 
-  // Warm the browser cache in the background so first draw/claim never flickers
+  // Warm the browser cache in the background when Photo style is active
   if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
-    const preload = () => {
-      for (let i = 0; i < ALL_TILE_COUNT; i++) {
-        const pre = new Image();
-        pre.src = `/assets/tiles/${i}.webp`;
-      }
-      const back = new Image();
-      back.src = '/assets/tiles/back.webp';
+    const rootStyle =
+      document.documentElement && document.documentElement.dataset
+        ? document.documentElement.dataset.visualStyle
+        : null;
+    if (rootStyle === 'classic') {
+      visualStyle = 'classic';
+    }
+    const maybePreload = () => {
+      if (visualStyle === 'photo') preloadWebpAssets();
     };
     if (document.readyState === 'complete') {
-      setTimeout(preload, 120);
+      setTimeout(maybePreload, 120);
     } else {
-      window.addEventListener('load', () => setTimeout(preload, 120), { once: true });
+      window.addEventListener('load', () => setTimeout(maybePreload, 120), { once: true });
     }
   }
 
   window.MahjongTiles = Object.freeze({
     renderTile,
     renderTileBack,
+    getVisualStyle,
+    setVisualStyle,
     TILE_COUNT,
     ALL_TILE_COUNT,
   });

@@ -348,6 +348,83 @@ body {
   stroke: var(--danger);
 }
 
+.settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.settings-btn-icon {
+  padding: 6px 7px;
+  line-height: 1;
+}
+
+.settings-icon {
+  flex-shrink: 0;
+}
+
+.settings-backdrop {
+  z-index: 105;
+}
+
+.settings-card {
+  width: min(460px, 100%);
+  gap: var(--sp-3);
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: rgba(6, 20, 15, 0.55);
+  border: 1px solid var(--border-subtle);
+}
+
+.settings-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-label {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.settings-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--ink-muted);
+}
+
+.settings-style-toggle {
+  flex-shrink: 0;
+}
+
+:root[data-visual-style="classic"] .table-view {
+  background-image:
+    radial-gradient(ellipse 85% 75% at 50% 45%, var(--felt-center) 0%, var(--felt-mid) 52%, var(--felt-edge) 88%, var(--felt-deep) 100%);
+  background-size: 100% 100%;
+}
+
+:root[data-visual-style="classic"] .mj-tile:not(.selected):not(.highlighted):not(.latest):not(.winning) {
+  box-shadow: none;
+}
+
 /* Connection status pill */
 .conn-pill {
   display: inline-flex;

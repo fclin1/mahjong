@@ -2,6 +2,7 @@
 
 (function () {
   const SESSION_KEY = 'mahjong:v1:session';
+  const VISUAL_STYLE_KEY = 'mahjong:v1:visualStyle';
   const CLAIM_DURATION_MS = 15000;
   const CALLOUT_DURATION_MS = 1200;
   const WINDS = Object.freeze(['E', 'S', 'W', 'N']);
@@ -27,7 +28,7 @@
     noticeDismissBtn: $('notice-dismiss-btn'),
 
     lobbyView: $('lobby-view'),
-    soundToggleLobby: $('sound-toggle-lobby'),
+    settingsBtnLobby: $('settings-btn-lobby'),
     connPillLobby: $('conn-pill-lobby'),
     lobbyEntry: $('lobby-entry'),
     displayNameInput: $('display-name-input'),
@@ -69,7 +70,7 @@
     hkRoundLabel: $('hk-round-label'),
     connPillTable: $('conn-pill-table'),
     hkGuideBtn: $('hk-guide-btn'),
-    soundToggleTable: $('sound-toggle-table'),
+    settingsBtnTable: $('settings-btn-table'),
     tableLeaveBtn: $('table-leave-btn'),
 
     wallCount: $('wall-count'),
@@ -139,6 +140,12 @@
     btnChi: $('btn-chi'),
     btnPass: $('btn-pass'),
     myHand: $('my-hand'),
+
+    settingsModal: $('settings-modal'),
+    settingsCloseBtn: $('settings-close-btn'),
+    settingsSoundToggle: $('settings-sound-toggle'),
+    stylePhotoBtn: $('style-photo-btn'),
+    styleClassicBtn: $('style-classic-btn'),
 
     hkGuideModal: $('hk-guide-modal'),
     hkGuideActiveRules: $('hk-guide-active-rules'),
@@ -367,25 +374,80 @@
     return window.MahjongAudio || null;
   }
 
+  function loadVisualStyle() {
+    try {
+      const saved = window.localStorage.getItem(VISUAL_STYLE_KEY);
+      return saved === 'classic' ? 'classic' : 'photo';
+    } catch {
+      return 'photo';
+    }
+  }
+
+  function saveVisualStyle(style) {
+    try {
+      window.localStorage.setItem(VISUAL_STYLE_KEY, style);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function applyVisualStyle(style, rerender = false) {
+    const next = style === 'classic' ? 'classic' : 'photo';
+    document.documentElement.dataset.visualStyle = next;
+    if (window.MahjongTiles && typeof window.MahjongTiles.setVisualStyle === 'function') {
+      window.MahjongTiles.setVisualStyle(next);
+    }
+    if (el.stylePhotoBtn) {
+      const isPhoto = next === 'photo';
+      el.stylePhotoBtn.classList.toggle('is-active', isPhoto);
+      el.stylePhotoBtn.setAttribute('aria-checked', isPhoto ? 'true' : 'false');
+    }
+    if (el.styleClassicBtn) {
+      const isClassic = next === 'classic';
+      el.styleClassicBtn.classList.toggle('is-active', isClassic);
+      el.styleClassicBtn.setAttribute('aria-checked', isClassic ? 'true' : 'false');
+    }
+    if (rerender && app.state && app.state.phase !== 'LOBBY') {
+      renderTable();
+    }
+  }
+
+  function handleVisualStyleChange(style) {
+    const next = style === 'classic' ? 'classic' : 'photo';
+    saveVisualStyle(next);
+    applyVisualStyle(next, true);
+  }
+
+  function isSettingsOpen() {
+    return Boolean(el.settingsModal && !el.settingsModal.classList.contains('hidden'));
+  }
+
+  function openSettings() {
+    if (!el.settingsModal) return;
+    updateSoundButtons();
+    applyVisualStyle(document.documentElement.dataset.visualStyle || 'photo', false);
+    el.settingsModal.classList.remove('hidden');
+  }
+
+  function closeSettings() {
+    if (!el.settingsModal) return;
+    el.settingsModal.classList.add('hidden');
+  }
+
   function updateSoundButtons() {
     const audio = getAudio();
     const muted = audio && typeof audio.isMuted === 'function' ? audio.isMuted() : false;
-    const controls = [
-      { btn: el.soundToggleLobby, onText: 'Sound', offText: 'Muted' },
-      { btn: el.soundToggleTable, onText: 'On', offText: 'Off' },
-    ];
-    for (const item of controls) {
-      if (!item.btn) continue;
-      item.btn.classList.toggle('is-muted', muted);
-      item.btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-      item.btn.setAttribute(
-        'aria-label',
-        muted ? 'Unmute sound effects' : 'Mute sound effects'
-      );
-      item.btn.title = muted ? 'Unmute sound effects' : 'Mute sound effects';
-      const label = item.btn.querySelector('.sound-label');
-      if (label) label.textContent = muted ? item.offText : item.onText;
-    }
+    const btn = el.settingsSoundToggle;
+    if (!btn) return;
+    btn.classList.toggle('is-muted', muted);
+    btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    btn.setAttribute(
+      'aria-label',
+      muted ? 'Unmute sound effects' : 'Mute sound effects'
+    );
+    btn.title = muted ? 'Unmute sound effects' : 'Mute sound effects';
+    const label = btn.querySelector('.sound-label');
+    if (label) label.textContent = muted ? 'Muted' : 'On';
   }
 
   function handleSoundToggle() {
@@ -2023,8 +2085,21 @@
 
   el.errorDismissBtn.addEventListener('click', hideError);
   el.noticeDismissBtn.addEventListener('click', hideNotice);
-  if (el.soundToggleLobby) el.soundToggleLobby.addEventListener('click', handleSoundToggle);
-  if (el.soundToggleTable) el.soundToggleTable.addEventListener('click', handleSoundToggle);
+  if (el.settingsBtnLobby) el.settingsBtnLobby.addEventListener('click', openSettings);
+  if (el.settingsBtnTable) el.settingsBtnTable.addEventListener('click', openSettings);
+  if (el.settingsCloseBtn) el.settingsCloseBtn.addEventListener('click', closeSettings);
+  if (el.settingsModal) {
+    el.settingsModal.addEventListener('click', (ev) => {
+      if (ev.target === el.settingsModal) closeSettings();
+    });
+  }
+  if (el.settingsSoundToggle) el.settingsSoundToggle.addEventListener('click', handleSoundToggle);
+  if (el.stylePhotoBtn) {
+    el.stylePhotoBtn.addEventListener('click', () => handleVisualStyleChange('photo'));
+  }
+  if (el.styleClassicBtn) {
+    el.styleClassicBtn.addEventListener('click', () => handleVisualStyleChange('classic'));
+  }
 
   el.createRoomBtn.addEventListener('click', handleCreateRoom);
   el.joinRoomForm.addEventListener('submit', handleJoinRoom);
@@ -2224,14 +2299,19 @@
     }
   });
 
-  // Keyboard shortcuts: Escape closes guide first, then clears picker/selection; Enter discards selected tile
+  // Keyboard shortcuts: Escape closes modals first, then clears picker/selection; Enter discards selected tile
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && isSettingsOpen()) {
+      ev.preventDefault();
+      closeSettings();
+      return;
+    }
     if (ev.key === 'Escape' && isHkGuideOpen()) {
       ev.preventDefault();
       closeHkGuide();
       return;
     }
-    if (isHkGuideOpen() || app.superseded) return;
+    if (isSettingsOpen() || isHkGuideOpen() || app.superseded) return;
     const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
@@ -2307,6 +2387,7 @@
   if (app.session && app.session.displayName) {
     el.displayNameInput.value = app.session.displayName;
   }
+  applyVisualStyle(loadVisualStyle(), false);
   updateConnectionPills(socket.connected ? 'connected' : 'connecting');
   updateSoundButtons();
   renderLobby();
