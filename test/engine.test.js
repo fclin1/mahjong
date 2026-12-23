@@ -1123,3 +1123,611 @@ test('HK minFan blocks sub-threshold wins, scores valid wins with zero-sum payou
   assert.equal(room.matchComplete, false);
   assert.deepEqual(room.seats.map((s) => s.score), [500, 500, 500, 500]);
 });
+
+test('room creation/lobby validation: bad names, code collision retry, already-in-room, full/in-progress join, in-game leave', () => {
+  const rt = createFakeRuntime();
+  // First 5 randInt calls return 0 ('AAAAA'), collision retries return 1 ('BBBBB')
+  let call = 0;
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min, max) => {
+      call += 1;
+      return call <= 10 ? min : Math.min(min + 1, max - 1);
+    },
+  });
+
+  // Invalid display names
+  for (const bad of ['', '   ', '\n\t', 'A'.repeat(21), null, 123, {}]) {
+    assert.equal(engine.createRoom({ socketId: 'bad', displayName: bad }).code, 'INVALID_NAME');
+  }
+  // Missing socketId
+  assert.equal(engine.createRoom({ socketId: '', displayName: 'Ok' }).code, 'INVALID_INPUT');
+
+  // Control characters stripped and trimmed
+  const r1 = engine.createRoom({ socketId: 'h1', displayName: '  Al\u0000ice  ' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.roomCode, 'AAAAA');
+  assert.equal(r1.room.seats[0].name, 'Alice');
+
+  // Same socket cannot create or join another room
+  assert.equal(engine.createRoom({ socketId: 'h1', displayName: 'Again' }).code, 'ALREADY_IN_ROOM');
+
+  // Code collision retry allocates BBBBB
+  const r2 = engine.createRoom({ socketId: 'h2', displayName: 'Bob' });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.roomCode, 'BBBBB');
+
+  // Invalid room codes vs missing room
+  assert.equal(engine.joinRoom({ socketId: 'x', roomCode: 'AB', displayName: 'X' }).code, 'INVALID_ROOM_CODE');
+  assert.equal(engine.joinRoom({ socketId: 'x', roomCode: 'ZZZZZ', displayName: 'X' }).code, 'ROOM_NOT_FOUND');
+
+  // h1 cannot reconnect/join into room BBBBB while mapped to AAAAA
+  assert.equal(engine.joinRoom({ socketId: 'h1', roomCode: r2.roomCode, displayName: 'Alice' }).code, 'ALREADY_IN_ROOM');
+  // Fill room AAAAA with 3 more players and verify ROOM_FULL
+  assert.equal(engine.joinRoom({ socketId: 'p1', roomCode: r1.roomCode, displayName: 'P1' }).ok, true);
+  assert.equal(engine.joinRoom({ socketId: 'p2', roomCode: r1.roomCode, displayName: 'P2' }).ok, true);
+  assert.equal(engine.joinRoom({ socketId: 'p3', roomCode: r1.roomCode, displayName: 'P3' }).ok, true);
+  assert.equal(engine.joinRoom({ socketId: 'p4', roomCode: r1.roomCode, displayName: 'P4' }).code, 'ROOM_FULL');
+
+  // addBot / removeBot bounds and phase guards
+  assert.equal(engine.addBot({ socketId: 'h1', seat: -1 }).code, 'INVALID_SEAT');
+  assert.equal(engine.addBot({ socketId: 'h1', seat: 4 }).code, 'INVALID_SEAT');
+  assert.equal(engine.addBot({ socketId: 'h1', seat: 0 }).code, 'SEAT_OCCUPIED');
+  assert.equal(engine.removeBot({ socketId: 'p1', seat: 1 }).code, 'NOT_HOST');
+  assert.equal(engine.removeBot({ socketId: 'h2', seat: 2 }).code, 'SEAT_EMPTY');
+  assert.equal(engine.removeBot({ socketId: 'h1', seat: 1 }).code, 'NOT_BOT');
+
+  // Start room AAAAA -> new join rejected, wrong token rejected, add/removeBot rejected
+  assert.equal(engine.startGame({ socketId: 'h1' }).ok, true);
+  assert.equal(engine.joinRoom({ socketId: 'p4', roomCode: r1.roomCode, displayName: 'P4' }).code, 'GAME_IN_PROGRESS');
+  assert.equal(
+    engine.joinRoom({ socketId: 'p4', roomCode: r1.roomCode, displayName: 'P4', playerToken: 'deadbeef' }).code,
+    'GAME_IN_PROGRESS'
+  );
+  assert.equal(engine.addBot({ socketId: 'h1', seat: 1 }).code, 'INVALID_PHASE');
+  assert.equal(engine.removeBot({ socketId: 'h1', seat: 1 }).code, 'INVALID_PHASE');
+
+  // In-game leave marks disconnected without vacating seat, so reconnect still works
+  const leaveRes = engine.leaveRoom({ socketId: 'p1' });
+  assert.equal(leaveRes.ok, true);
+  assert.equal(leaveRes.deleted, false);
+  assert.equal(r1.room.seats[1].connected, false);
+  assert.equal(r1.room.seats[1].socketId, null);
+  assert.equal(engine.leaveRoom({ socketId: 'p1' }).code, 'NOT_IN_ROOM');
+
+  // Also test lobby host transfer skips disconnected human in favor of connected human
+  assert.equal(engine.joinRoom({ socketId: 'b1', roomCode: r2.roomCode, displayName: 'Disc' }).ok, true);
+  const b2 = engine.joinRoom({ socketId: 'b2', roomCode: r2.roomCode, displayName: 'Conn' });
+  assert.equal(b2.ok, true);
+  engine.handleDisconnect('b1');
+  assert.equal(engine.leaveRoom({ socketId: 'h2' }).ok, true);
+  assert.equal(engine.buildSnapshotForSeat(r2.room, 2).isHost, true);
+  assert.equal(engine.buildSnapshotForSeat(r2.room, 1).isHost, false);
+});
+
+test('reconnect works in every phase (LOBBY, AWAIT_DISCARD, CLAIM_WINDOW, ROUND_END) and wrong token fails safely', () => {
+  const rt = createFakeRuntime();
+  const deck = buildRiggedHkDeck({
+    hands: [
+      [34, 27, 27, 27, 28, 28, 28, 29, 29, 29, 30, 30, 32],
+      [27, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [28, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+      [29, 30, 30, 31, 31, 32, 32, 33, 33, 0, 1, 2, 3],
+    ],
+    dealerDraw: 31,
+    wallTailIndices: [31], // replaces F1 (34) for seat 0 -> seat 0 has winning 14-tile hand
+  });
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min) => min,
+    deckFactory: () => deck,
+  });
+
+  const { code, tokens } = createFourHumanLobby(engine);
+  assert.equal(engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 }).ok, true);
+  const room = engine.getRoom(code);
+
+  // 1. LOBBY reconnect (omitted displayName keeps existing name)
+  engine.handleDisconnect('s1');
+  const recLobby = engine.joinRoom({ socketId: 's1-lobby', roomCode: code, playerToken: tokens[1] });
+  assert.equal(recLobby.ok, true);
+  assert.equal(recLobby.reconnected, true);
+  assert.equal(room.seats[1].name, 'Bob');
+
+  // 2. AWAIT_DISCARD reconnect preserves hand, flowers, score, isHost
+  engine.startGame({ socketId: 's0' });
+  const h0Ids = room.seats[0].hand.map((t) => t.id);
+  const f0Ids = room.seats[0].flowers.map((t) => t.id);
+  engine.handleDisconnect('s0');
+  const recAwait = engine.joinRoom({ socketId: 's0-await', roomCode: code, playerToken: tokens[0] });
+  assert.equal(recAwait.ok, true);
+  const snap0 = engine.buildSnapshotForSeat(room, 0);
+  assert.equal(snap0.isHost, true);
+  assert.deepEqual(snap0.hand.map((t) => t.id), h0Ids);
+  assert.deepEqual(snap0.seats[0].flowers.map((t) => t.id), f0Ids);
+  assert.equal(snap0.seats[0].score, 500);
+
+  // Wrong token with omitted displayName fails cleanly
+  assert.equal(
+    engine.joinRoom({ socketId: 'rogue', roomCode: code, playerToken: '0000' }).code,
+    'INVALID_NAME'
+  );
+
+  // 3. CLAIM_WINDOW reconnect preserves eligibility; disconnected eligible seat auto-passes on timeout
+  const tile30 = room.seats[0].hand.find((t) => t.index === 30);
+  engine.discard({ socketId: 's0-await', actionSeq: room.actionSeq, tileId: tile30.id });
+  assert.equal(room.phase, 'CLAIM_WINDOW');
+  engine.handleDisconnect('s3');
+  const recClaim = engine.joinRoom({ socketId: 's3-claim', roomCode: code, playerToken: tokens[3] });
+  assert.equal(recClaim.ok, true);
+  assert.equal(engine.buildSnapshotForSeat(room, 3).availableActions.canPass, true);
+  // Disconnect again before deadline -> auto-pass resolves cleanly at 15000ms
+  engine.handleDisconnect('s3-claim');
+  rt.advanceBy(CLAIM_TIMEOUT_MS);
+  assert.equal(room.phase, 'AWAIT_DISCARD');
+  assert.equal(room.activeSeat, 1);
+
+  // 4. ROUND_END reconnect preserves score & roundResult
+  room.wall = [];
+  engine.discard({ socketId: 's1-lobby', actionSeq: room.actionSeq, tileId: room.seats[1].hand[0].id });
+  assert.equal(room.phase, 'ROUND_END');
+  engine.handleDisconnect('s0-await');
+  const recEnd = engine.joinRoom({ socketId: 's0-end', roomCode: code, playerToken: tokens[0] });
+  assert.equal(recEnd.ok, true);
+  const snapEnd = engine.buildSnapshotForSeat(room, 0);
+  assert.equal(snapEnd.isHost, true);
+  assert.equal(snapEnd.phase, 'ROUND_END');
+  assert.equal(snapEnd.roundResult.type, 'draw');
+});
+
+test('replaceWithBot rejects bot/lobby/round-end seats and stale timer callbacks are ignored safely', () => {
+  const scheduled = [];
+  let currentMs = 1_700_000_000_000;
+  let nextId = 1;
+  const clearedIds = new Set();
+  const engine = createEngine({
+    now: () => currentMs,
+    setTimeout: (fn, ms) => {
+      const id = nextId++;
+      scheduled.push({ id, fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      clearedIds.add(id);
+    },
+    randInt: (min) => min,
+  });
+
+  const c = engine.createRoom({ socketId: 'h0', displayName: 'Host' });
+  engine.addBot({ socketId: 'h0', seat: 1 });
+  engine.addBot({ socketId: 'h0', seat: 2 });
+  engine.addBot({ socketId: 'h0', seat: 3 });
+
+  // Rejected in LOBBY
+  assert.equal(engine.replaceWithBot({ socketId: 'h0', seat: 1 }).code, 'INVALID_PHASE');
+  // removeBot clears room timers safely
+  assert.equal(engine.removeBot({ socketId: 'h0', seat: 3 }).ok, true);
+  assert.equal(engine.addBot({ socketId: 'h0', seat: 3 }).ok, true);
+
+  const { room } = engine.startGame({ socketId: 'h0' });
+  assert.equal(engine.replaceWithBot({ socketId: 'h0', seat: 1 }).code, 'NOT_HUMAN');
+  assert.equal(engine.replaceWithBot({ socketId: 'h0', seat: 9 }).code, 'INVALID_SEAT');
+
+  // Force bot turn on seat 1 by discarding seat 0's tile (no claims)
+  for (let s = 1; s < 4; s += 1) {
+    room.seats[s].hand = createDeck().filter((t) => t.index >= 9 && t.index <= 21).slice(0, 13);
+  }
+  const tile0 = createDeck().find((t) => t.index === 27);
+  room.seats[0].hand[0] = tile0;
+  engine.discard({ socketId: 'h0', actionSeq: room.actionSeq, tileId: tile0.id });
+  assert.equal(room.activeSeat, 1);
+  assert.equal(scheduled.length, 1);
+  const staleBotCb = scheduled[0];
+
+  // Clear timers by destroying room; invoking the stale callback afterwards must be a safe no-op
+  const prevSeq = room.actionSeq;
+  engine.destroy();
+  assert.equal(clearedIds.has(staleBotCb.id), true);
+  assert.equal(engine.getRoomCount(), 0);
+  staleBotCb.fn();
+  assert.equal(room.actionSeq, prevSeq);
+
+  // Also test stale bot timer after ROUND_END and reject replaceWithBot in ROUND_END
+  const c2 = engine.createRoom({ socketId: 'h2', displayName: 'Host2' });
+  engine.addBot({ socketId: 'h2', seat: 1 });
+  engine.addBot({ socketId: 'h2', seat: 2 });
+  engine.addBot({ socketId: 'h2', seat: 3 });
+  const { room: r2 } = engine.startGame({ socketId: 'h2' });
+  r2.phase = 'ROUND_END';
+  assert.equal(engine.replaceWithBot({ socketId: 'h2', seat: 1 }).code, 'INVALID_PHASE');
+  assert.ok(c.ok && c2.ok);
+});
+
+test('triple-Win tie-break from every discarder (0..3), farther Win waits for closer Win, and double-submit rejected', () => {
+  const winWait = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 27];
+  for (let discarder = 0; discarder < 4; discarder += 1) {
+    const rt = createFakeRuntime();
+    const hands = [0, 1, 2, 3].map((s) =>
+      s === discarder
+        ? [27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32, 33, 33]
+        : winWait.slice()
+    );
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+    });
+    const { sockets } = createFourHumanLobby(engine);
+    const { room } = engine.startGame({ socketId: 's0' });
+
+    // Rig exact hands + active seat = discarder so we test all 4 wrap-arounds
+    const deck = createDeck();
+    const buckets = Array.from({ length: 34 }, () => []);
+    for (const t of deck) buckets[t.index].push(t);
+    const take = (idx) => buckets[idx].shift();
+    for (let s = 0; s < 4; s += 1) {
+      room.seats[s].hand = hands[s].map(take);
+    }
+    const extraDiscard = take(17);
+    room.seats[discarder].hand.push(extraDiscard);
+    room.activeSeat = discarder;
+
+    const eastTile = room.seats[discarder].hand.find((t) => t.index === 27);
+    engine.discard({ socketId: sockets[discarder], actionSeq: room.actionSeq, tileId: eastTile.id });
+    assert.equal(room.phase, 'CLAIM_WINDOW');
+
+    const first = (discarder + 1) % 4;
+    const second = (discarder + 2) % 4;
+    const third = (discarder + 3) % 4;
+
+    // Farthest seat submits Win first -> MUST stay open waiting for closer seats!
+    assert.equal(engine.action({ socketId: sockets[third], actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.equal(room.phase, 'CLAIM_WINDOW');
+    // Double submit rejected
+    assert.equal(
+      engine.action({ socketId: sockets[third], actionSeq: room.actionSeq, type: 'pass' }).code,
+      'ALREADY_SUBMITTED'
+    );
+
+    // Second seat submits Win -> still waits for closest seat!
+    assert.equal(engine.action({ socketId: sockets[second], actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.equal(room.phase, 'CLAIM_WINDOW');
+
+    // Closest seat submits Win -> immediately resolves with closest seat winning!
+    assert.equal(engine.action({ socketId: sockets[first], actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.equal(room.phase, 'ROUND_END');
+    assert.equal(room.roundResult.winnerSeat, first);
+    assert.equal(room.roundResult.discarderSeat, discarder);
+    assert.equal(rt.pendingCount(), 0);
+  }
+});
+
+test('chained double Kong, forged action/discard rejections, final-discard Win-only, and non-eligible claims', () => {
+  const rt = createFakeRuntime();
+  // Seat 0 starts with 4x East (27) and 3x South (28); tail[-1] is 4th South (28), tail[-2] is North (30)
+  const deck = buildRiggedDeck({
+    hands: [
+      [27, 27, 27, 28, 28, 28, 0, 1, 2, 3, 4, 5, 6],
+      [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      [20, 21, 22, 23, 24, 25, 26, 29, 29, 31, 31, 32, 32],
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    ],
+    dealerDraw: 27,
+    wallTailIndices: [30, 28],
+  });
+  const engine = createEngine({
+    now: rt.now,
+    setTimeout: rt.setTimeout,
+    clearTimeout: rt.clearTimeout,
+    randInt: (min) => min,
+    deckFactory: () => deck,
+  });
+
+  createFourHumanLobby(engine);
+  const { room } = engine.startGame({ socketId: 's0' });
+
+  // Forged discard/action rejections
+  assert.equal(engine.discard({ socketId: 's1', actionSeq: room.actionSeq, tileId: room.seats[1].hand[0].id }).code, 'NOT_YOUR_TURN');
+  assert.equal(engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: room.seats[1].hand[0].id }).code, 'INVALID_TILE');
+  assert.equal(engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: 136 }).code, 'INVALID_TILE');
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'win' }).code, 'INVALID_ACTION');
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'chi' }).code, 'INVALID_ACTION');
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'bogus' }).code, 'INVALID_ACTION');
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'kong', tileIndex: 9 }).code, 'INVALID_ACTION');
+
+  // Chained double Kong: concealed East -> draws 4th South from tail -> concealed South -> draws North from tail!
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'kong', tileIndex: 27 }).ok, true);
+  assert.equal(room.seats[0].openMelds.length, 1);
+  assert.equal(room.seats[0].openMelds[0].kongKind, 'concealed');
+  assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'kong', tileIndex: 28 }).ok, true);
+  assert.equal(room.seats[0].openMelds.length, 2);
+  assert.equal(room.seats[0].drawnTileId, room.seats[0].hand.find((t) => t.index === 30).id);
+
+  // Final river-bottom discard (wall === 0): Seat 2 holds pair of 29 (West) AND Seat 1 holds 1m,2m (0,1) for Chi,
+  // but Seat 0 discards 29 while wall === 0 -> NO claim window opens because nobody can Win!
+  room.wall = [];
+  const west = createDeck().find((t) => t.index === 29 && !room.seats[2].hand.some((h) => h.id === t.id));
+  room.seats[0].hand[0] = west;
+  assert.equal(engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: west.id }).ok, true);
+  assert.equal(room.phase, 'ROUND_END');
+  assert.equal(room.roundResult.type, 'draw');
+
+  // Now verify non-eligible seat claim and non-next-seat Chi rejection
+  assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+  const full = createDeck();
+  const buckets = Array.from({ length: 34 }, () => []);
+  for (const t of full) buckets[t.index].push(t);
+  const take = (idx) => buckets[idx].shift();
+  room.seats[0].hand = [take(4), take(27), take(27), take(28), take(28), take(29), take(29), take(30), take(30), take(31), take(31), take(32), take(32), take(33)];
+  room.seats[1].hand = [take(2), take(3), take(9), take(10), take(11), take(12), take(13), take(14), take(15), take(16), take(17), take(18), take(19)];
+  room.seats[2].hand = [take(2), take(3), take(20), take(21), take(22), take(23), take(24), take(25), take(26), take(9), take(10), take(11), take(12)];
+  room.seats[3].hand = [take(13), take(14), take(15), take(16), take(17), take(18), take(19), take(20), take(21), take(22), take(23), take(24), take(25)];
+  const t5m = room.seats[0].hand.find((t) => t.index === 4);
+  engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: t5m.id });
+  assert.equal(room.phase, 'CLAIM_WINDOW');
+  // Seat 2 is NOT next seat -> Chi rejected (no valid claim)
+  assert.equal(engine.action({ socketId: 's2', actionSeq: room.actionSeq, type: 'chi' }).code, 'INVALID_ACTION');
+  // Forged tileIds on Seat 1 Chi rejected
+  assert.equal(
+    engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'chi', tileIds: [room.seats[3].hand[0].id, room.seats[3].hand[1].id] }).code,
+    'INVALID_ACTION'
+  );
+  // Valid Seat 1 Chi succeeds
+  assert.equal(engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'chi' }).ok, true);
+});
+
+test('HK edge cases: smart skip on sub-minFan win, Kong replacement cleared on discard, wall-empty on flower during deal & Kong, Thirteen Orphans, South-4 dealer retention, tie-aware ranks, negative scores, and privacy audit', () => {
+  // A. Smart CLAIM_WINDOW skips when only a sub-minFan HK win exists
+  {
+    const rt = createFakeRuntime();
+    const deck = buildRiggedHkDeck({
+      hands: [
+        [27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32, 33, 33],
+        [36, 1, 2, 12, 13, 14, 24, 25, 26, 9, 10, 11, 27], // 2F < 3F mid-round
+        [3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 22, 23, 8],
+        [3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 22, 23, 7],
+      ],
+      dealerDraw: 17,
+      wallTailIndices: [0],
+    });
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+      deckFactory: () => deck,
+    });
+    createFourHumanLobby(engine);
+    engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+    const { room } = engine.startGame({ socketId: 's0' });
+    room.discardCount = 2;
+    const east0 = room.seats[0].hand.find((t) => t.index === 27);
+    engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: east0.id });
+    assert.equal(room.phase, 'AWAIT_DISCARD');
+    assert.equal(room.activeSeat, 1);
+    assert.equal(rt.pendingCount(), 0);
+  }
+
+  // B. Kong replacement flag cleared after next discard + wall-empty on Kong tail flower replacement -> exhaustive draw
+  {
+    const rt = createFakeRuntime();
+    const deck = buildRiggedHkDeck({
+      hands: [
+        [27, 27, 27, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
+        [23, 24, 25, 26, 28, 28, 29, 29, 30, 30, 31, 31, 32],
+        [32, 33, 33, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      ],
+      dealerDraw: 27,
+      wallTailIndices: [28],
+    });
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+      deckFactory: () => deck,
+    });
+    createFourHumanLobby(engine);
+    engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+    const { room } = engine.startGame({ socketId: 's0' });
+    assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'kong' }).ok, true);
+    assert.equal(room.isKongReplacement, true);
+    // Discard instead of winning -> clears isKongReplacement
+    const dTile = room.seats[0].hand.find((t) => t.index === 28);
+    engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: dTile.id });
+    assert.equal(room.isKongReplacement, false);
+
+    // Wall-empty while replacing a bonus flower on self-Kong -> moves flower & triggers exhaustive draw
+    const flowerOnly = createDeck({ includeBonus: true }).find((t) => t.index === 40);
+    const quad33 = createDeck({ includeBonus: true }).filter((t) => t.index === 33);
+    room.phase = 'AWAIT_DISCARD';
+    room.activeSeat = 0;
+    room.wall = [flowerOnly];
+    room.seats[0].hand = [...quad33, ...room.seats[0].hand.slice(0, 10)];
+    assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'kong', tileIndex: 33 }).ok, true);
+    assert.equal(room.phase, 'ROUND_END');
+    assert.equal(room.roundResult.type, 'draw');
+    assert.equal(room.seats[0].flowers.some((t) => t.index === 40), true);
+  }
+
+  // C. Thirteen Orphans accepted in HK vs rejected in barebones
+  {
+    const orphans13 = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+    const rtBb = createFakeRuntime();
+    const deckBb = buildRiggedDeck({
+      hands: [orphans13, [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15], [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15], [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15]],
+      dealerDraw: 0,
+    });
+    const engineBb = createEngine({ now: rtBb.now, setTimeout: rtBb.setTimeout, clearTimeout: rtBb.clearTimeout, randInt: (min) => min, deckFactory: () => deckBb });
+    createFourHumanLobby(engineBb);
+    const { room: rBb } = engineBb.startGame({ socketId: 's0' });
+    assert.equal(engineBb.buildSnapshotForSeat(rBb, 0).availableActions.canWin, false);
+
+    const rtHk = createFakeRuntime();
+    const deckHk = buildRiggedHkDeck({
+      hands: [orphans13, [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15], [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15], [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15]],
+      dealerDraw: 0,
+    });
+    const engineHk = createEngine({ now: rtHk.now, setTimeout: rtHk.setTimeout, clearTimeout: rtHk.clearTimeout, randInt: (min) => min, deckFactory: () => deckHk });
+    createFourHumanLobby(engineHk);
+    engineHk.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 13 });
+    const { room: rHk } = engineHk.startGame({ socketId: 's0' });
+    assert.equal(engineHk.buildSnapshotForSeat(rHk, 0).availableActions.canWin, true);
+    assert.equal(engineHk.action({ socketId: 's0', actionSeq: rHk.actionSeq, type: 'win' }).ok, true);
+    assert.equal(rHk.roundResult.hkScore.isLimit, true);
+    assert.equal(rHk.roundResult.hkScore.cappedFan, 13);
+    // Self-draw 13F limit = 384 from each opponent -> negative scores allowed (500 - 384 = 116; let's verify exact math!)
+    assert.equal(rHk.seats[0].score, 500 + 3 * 384);
+    assert.equal(rHk.seats[1].score, 500 - 384);
+
+    // Push score negative with another limit win on South-4 dealer win (retains South-4, matchComplete=false!)
+    rHk.roundWind = 1;
+    rHk.roundNumber = 4;
+    assert.equal(engineHk.playAgain({ socketId: 's0' }).ok, true);
+    assert.equal(engineHk.action({ socketId: 's0', actionSeq: rHk.actionSeq, type: 'win' }).ok, true);
+    assert.equal(rHk.roundResult.matchComplete, false);
+    assert.equal(rHk.seats[1].score, 500 - 2 * 384); // -268 (negative allowed!)
+    assert.equal(rHk.roundWind, 1);
+    assert.equal(rHk.roundNumber, 4);
+
+    // Privacy audit across phases: no opponent private fields or internal state ever exposed
+    const snap1 = engineHk.buildSnapshotForSeat(rHk, 1);
+    for (const key of ['token', 'hostToken', 'wall', 'claimState', 'socketId', 'playerToken']) {
+      assert.equal(key in snap1, false);
+    }
+    for (const s of snap1.seats) {
+      for (const key of ['hand', 'drawnTileId', 'availableActions', 'hkLiveFan', 'token', 'socketId']) {
+        assert.equal(key in s, false);
+      }
+    }
+    // Check tie-aware rank calculation in South-4 finalStandings (seats 1,2,3 all tied at -268!)
+    assert.equal(engineHk.playAgain({ socketId: 's0' }).ok, true);
+    const full = createDeck({ includeBonus: true });
+    const rd = full.find((t) => t.index === 31);
+    rHk.seats[1].hand = [27, 28, 29, 30].flatMap((i) => full.filter((t) => t.index === i).slice(0, 3)).concat([full.filter((t) => t.index === 31)[1]]);
+    rHk.seats[0].hand = [rd, ...full.filter((t) => t.index < 13).slice(0, 13)];
+    rHk.discardCount = 0;
+    rHk.meldCount = 0;
+    engineHk.discard({ socketId: 's0', actionSeq: rHk.actionSeq, tileId: rd.id });
+    assert.equal(engineHk.action({ socketId: 's1', actionSeq: rHk.actionSeq, type: 'win' }).ok, true);
+    assert.equal(rHk.roundResult.matchComplete, true);
+    const standings = rHk.roundResult.finalStandings;
+    assert.equal(standings[0].rank, 1);
+    // Seats 2 & 3 tied at -268 -> both must share rank 3!
+    const tied = standings.filter((row) => row.seat === 2 || row.seat === 3);
+    assert.equal(tied[0].rank, tied[1].rank);
+  }
+});
+
+test('HK Last Tile self-draw and discard win, Win short-circuit over Pong/Chi, all-humans-disconnected sweep keep/expire', () => {
+  // 1. Win short-circuits waiting on Pong and Chi
+  {
+    const rt = createFakeRuntime();
+    const deck = buildRiggedDeck({
+      hands: [
+        [1, 27, 27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32],
+        [0, 2, 27, 28, 29, 30, 31, 32, 33, 9, 12, 15, 18], // Chi
+        [1, 1, 27, 28, 29, 30, 31, 32, 33, 10, 13, 16, 19], // Pong
+        [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 1], // Pair wait -> Win on 1!
+      ],
+      dealerDraw: 7,
+    });
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+      deckFactory: () => deck,
+    });
+    createFourHumanLobby(engine);
+    const { room } = engine.startGame({ socketId: 's0' });
+    const t1 = room.seats[0].hand.find((t) => t.index === 1);
+    engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: t1.id });
+    assert.equal(room.phase, 'CLAIM_WINDOW');
+    // Seat 3 Win immediately short-circuits pending Chi (Seat 1) & Pong (Seat 2)!
+    assert.equal(engine.action({ socketId: 's3', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.equal(room.phase, 'ROUND_END');
+    assert.equal(room.roundResult.winnerSeat, 3);
+    assert.equal(rt.pendingCount(), 0);
+  }
+
+  // 2. Last Tile self-draw (海底撈月) and discard win (河底撈魚) in HK
+  {
+    const rt = createFakeRuntime();
+    const full = createDeck({ includeBonus: true });
+    const takeMap = Array.from({ length: 34 }, () => []);
+    for (const t of full) {
+      if (t.index < 34) takeMap[t.index].push(t);
+    }
+    const take = (idx) => takeMap[idx].shift();
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+    });
+    createFourHumanLobby(engine);
+    engine.setRoomConfig({ socketId: 's0', variant: 'hk-old-style', minFan: 3, maxFan: 10 });
+    const { room } = engine.startGame({ socketId: 's0' });
+    // Self-draw with wall.length === 0: all-chows (1F) + concealed (1F) + self-draw (1F) + last-tile (1F) + no-flowers (2F) = 6F!
+    room.seats[0].hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 27, 27].map(take);
+    room.seats[0].drawnTileId = room.seats[0].hand[13].id;
+    room.wall = [];
+    room.discardCount = 5;
+    assert.equal(engine.buildSnapshotForSeat(room, 0).availableActions.canWin, true);
+    assert.equal(engine.action({ socketId: 's0', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.ok(room.roundResult.hkScore.breakdown.some((b) => b.zh.includes('海底')));
+
+    // Final discard win (河底撈魚) with wall.length === 0: give seat 1 a non-matching flower (F3=36) and wait on 27
+    assert.equal(engine.playAgain({ socketId: 's0' }).ok, true);
+    const full2 = createDeck({ includeBonus: true });
+    const buckets2 = Array.from({ length: 34 }, () => []);
+    for (const t of full2) if (t.index < 34) buckets2[t.index].push(t);
+    const take2 = (idx) => buckets2[idx].shift();
+    room.seats[0].hand = [27, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(take2);
+    room.seats[1].hand = [0, 1, 2, 12, 13, 14, 24, 25, 26, 9, 10, 11, 27].map(take2);
+    room.seats[1].flowers = [full2.find((t) => t.index === 36)];
+    room.wall = [];
+    room.discardCount = 10;
+    const d27 = room.seats[0].hand.find((t) => t.index === 27);
+    engine.discard({ socketId: 's0', actionSeq: room.actionSeq, tileId: d27.id });
+    assert.equal(room.phase, 'CLAIM_WINDOW');
+    // Common Hand (1F) + Concealed (1F) + Last Tile (1F) = 3F >= minFan 3!
+    const s1 = engine.buildSnapshotForSeat(room, 1);
+    assert.equal(s1.availableActions.canWin, true);
+    assert.equal(s1.availableActions.canPong, false);
+    assert.equal(s1.availableActions.chiOptions.length, 0);
+    assert.equal(s1.availableActions.kongOptions.length, 0);
+    assert.equal(engine.action({ socketId: 's1', actionSeq: room.actionSeq, type: 'win' }).ok, true);
+    assert.ok(room.roundResult.hkScore.breakdown.some((b) => b.zh.includes('河底')));
+  }
+
+  // 3. All humans disconnected sets noHumansSince; reconnecting before TTL keeps active room alive
+  {
+    const rt = createFakeRuntime();
+    const engine = createEngine({
+      now: rt.now,
+      setTimeout: rt.setTimeout,
+      clearTimeout: rt.clearTimeout,
+      randInt: (min) => min,
+    });
+    const { code, tokens } = createFourHumanLobby(engine);
+    const room = engine.getRoom(code);
+    for (const s of ['s0', 's1', 's2', 's3']) engine.handleDisconnect(s);
+    assert.ok(room.noHumansSince !== null);
+    rt.advanceBy(EMPTY_LOBBY_TTL_MS - 1000);
+    assert.deepEqual(engine.sweepExpiredRooms(), []);
+    // Reconnect host -> clears noHumansSince, survives past 30m!
+    assert.equal(engine.joinRoom({ socketId: 's0-back', roomCode: code, playerToken: tokens[0] }).ok, true);
+    assert.equal(room.noHumansSince, null);
+    rt.advanceBy(60_000);
+    assert.deepEqual(engine.sweepExpiredRooms(), []);
+    assert.equal(engine.getRoomCount(), 1);
+  }
+});

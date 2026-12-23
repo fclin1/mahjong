@@ -687,7 +687,9 @@ function evaluateLiveHkFan({
   }
 
   if (limitLocked) {
-    lockedItems.unshift({
+    lockedItems.length = 0;
+    hintItems.length = 0;
+    lockedItems.push({
       id: limitLocked.id,
       name: limitLocked.name,
       zh: limitLocked.zh,

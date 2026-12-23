@@ -76,20 +76,40 @@ describe('game/rules', () => {
     });
 
     it('rejects invalid counts, Seven Pairs, cross-suit sequences, and honor sequences', () => {
-      // Wrong tile count
+      // Wrong tile counts (0, 1, 2, 11, 13, 15, 16) for openMeldsCount = 0
+      for (const len of [0, 1, 2, 11, 13, 15, 16]) {
+        const arr = new Array(34).fill(0);
+        let rem = len;
+        for (let i = 0; i < 34 && rem > 0; i++) {
+          const take = Math.min(4, rem);
+          arr[i] = take;
+          rem -= take;
+        }
+        assert.equal(isWinningHand(arr, 0), false, `expected length ${len} to be rejected`);
+      }
       assert.equal(isWinningHand(countsOf([0, 0, 0, 1, 1]), 0), false);
       assert.equal(isWinningHand(countsOf([0, 0, 0]), 4), false);
       assert.equal(isWinningHand(countsOf([0, 0]), 5), false);
-      // Seven Pairs (not valid in barebones-v1)
-      assert.equal(isWinningHand(countsOf([0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 27, 27, 31, 31]), 0), false);
-      // Cross-suit wrap sequence (8W 9W 1P = indices 7,8,9)
+      assert.equal(isWinningHand(countsOf([0, 0]), -1), false);
+      assert.equal(isWinningHand(countsOf([0, 0]), 1.5), false);
+      assert.equal(isWinningHand([], 4), false);
+      assert.equal(isWinningHand(null, 0), false);
+      // Seven Pairs (not valid in barebones-v1 or hk-old-style)
+      const sevenPairs = countsOf([0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 27, 27, 31, 31]);
+      assert.equal(isWinningHand(sevenPairs, 0), false);
+      assert.equal(isWinningHand(sevenPairs, 0, { variant: 'hk-old-style' }), false);
+      // Cross-suit wrap sequences
       assert.equal(isWinningHand(countsOf([7, 8, 9, 0, 0, 0, 18, 18, 18, 27, 27, 27, 31, 31]), 0), false);
-      // Cross-suit wrap sequence (8P 9P 1S = indices 16,17,18)
       assert.equal(isWinningHand(countsOf([16, 17, 18, 0, 0, 0, 9, 9, 9, 27, 27, 27, 31, 31]), 0), false);
+      assert.equal(isWinningHand(countsOf([17, 18, 19, 0, 0, 0, 9, 9, 9, 27, 27, 27, 31, 31]), 0), false);
+      // Within-suit wrap-around sequence (9W 1W 2W = indices 8,0,1)
+      assert.equal(isWinningHand(countsOf([8, 0, 1, 9, 9, 9, 18, 18, 18, 27, 27, 27, 31, 31]), 0), false);
       // Honor sequence (E S W = indices 27,28,29)
       assert.equal(isWinningHand(countsOf([27, 28, 29, 0, 0, 0, 9, 9, 9, 18, 18, 18, 31, 31]), 0), false);
       // Dragon sequence (RD GD WD = indices 31,32,33)
       assert.equal(isWinningHand(countsOf([31, 32, 33, 0, 0, 0, 9, 9, 9, 18, 18, 18, 27, 27]), 0), false);
+      // Ambiguous 111222333 decomposes validly in barebones-v1
+      assert.equal(isWinningHand(countsOf([0, 0, 0, 1, 1, 1, 2, 2, 2, 9, 9, 9, 31, 31]), 0), true);
       // Negative or >4 count rejected
       const badNeg = countsOf([0, 0]);
       badNeg[1] = -1;
@@ -136,6 +156,58 @@ describe('game/rules', () => {
         assert.equal(DECK[opt.tileIds[0]].index, opt.indices[0]);
         assert.equal(DECK[opt.tileIds[1]].index, opt.indices[1]);
       }
+    });
+
+    it('rejects self-discard and bonus tiles, wraps Chi across all 4 seats, deduplicates combos, and checks 0/1/2/3 copy pong/kong', () => {
+      const hkDeck = createDeck({ includeBonus: true });
+      const selfClaims = getDiscardClaims({
+        seat: 2,
+        discarder: 2,
+        tile: tileCopy(4, 0),
+        handTiles: tilesFromIndices([4, 4, 4, 3, 5]),
+        openMelds: [],
+        wallRemaining: 20,
+      });
+      assert.deepEqual(selfClaims, { canWin: false, kongOption: null, canPong: false, chiOptions: [] });
+
+      const bonusClaims = getDiscardClaims({
+        seat: 1,
+        discarder: 0,
+        tile: hkDeck[136],
+        handTiles: tilesFromIndices([0, 1, 2, 3, 4]),
+        openMelds: [],
+        wallRemaining: 20,
+      });
+      assert.deepEqual(bonusClaims, { canWin: false, kongOption: null, canPong: false, chiOptions: [] });
+
+      // All 4 next-seat wraps: 0->1, 1->2, 2->3, 3->0
+      for (const discarder of [0, 1, 2, 3]) {
+        const nextSeat = (discarder + 1) % 4;
+        const claims = getDiscardClaims({
+          seat: nextSeat,
+          discarder,
+          tile: tileCopy(4, 0),
+          handTiles: tilesFromIndices([2, 2, 3, 3, 5, 5, 6, 6]), // duplicates still emit unique 3 index combos
+          openMelds: [],
+          wallRemaining: 10,
+        });
+        assert.deepEqual(claims.chiOptions.map((c) => c.indices), [[2, 3], [3, 5], [5, 6]]);
+      }
+
+      // 0/1/2/3 copies check for canPong & kongOption
+      const zeroCopy = getDiscardClaims({ seat: 2, discarder: 0, tile: tileCopy(4, 3), handTiles: tilesFromIndices([0, 1, 2]), wallRemaining: 10 });
+      assert.equal(zeroCopy.canPong, false);
+      assert.equal(zeroCopy.kongOption, null);
+      const oneCopy = getDiscardClaims({ seat: 2, discarder: 0, tile: tileCopy(4, 3), handTiles: tilesFromIndices([4, 1, 2]), wallRemaining: 10 });
+      assert.equal(oneCopy.canPong, false);
+      assert.equal(oneCopy.kongOption, null);
+      const twoCopy = getDiscardClaims({ seat: 2, discarder: 0, tile: tileCopy(4, 3), handTiles: tilesFromIndices([4, 4, 2]), wallRemaining: 10 });
+      assert.equal(twoCopy.canPong, true);
+      assert.equal(twoCopy.kongOption, null);
+      const threeCopy = getDiscardClaims({ seat: 2, discarder: 0, tile: tileCopy(4, 3), handTiles: tilesFromIndices([4, 4, 4]), wallRemaining: 10 });
+      assert.equal(threeCopy.canPong, true);
+      assert.equal(threeCopy.kongOption.kind, 'discard');
+      assert.equal(threeCopy.kongOption.tileIds.length, 3);
     });
 
     it('restricts chi to (discarder + 1) % 4 including wrap 3 -> 0', () => {
@@ -273,6 +345,27 @@ describe('game/rules', () => {
       assert.equal(actualWin.canWin, true);
       assert.deepEqual(actualWin.kongOptions, []);
     });
+
+    it('ignores open chi/kong for added kong and supports multiple simultaneous concealed + added kongs', () => {
+      const openMelds = [
+        { type: 'chi', fromSeat: 3, tiles: [tileCopy(9, 0), tileCopy(10, 0), tileCopy(11, 0)] },
+        { type: 'kong', kongKind: 'discard', fromSeat: 1, tiles: [tileCopy(18, 0), tileCopy(18, 1), tileCopy(18, 2), tileCopy(18, 3)] },
+        openPong(27, 2),
+        openPong(28, 3),
+      ];
+      const handTiles = [
+        tileCopy(0, 0), tileCopy(0, 1), tileCopy(0, 2), tileCopy(0, 3),
+        tileCopy(1, 0), tileCopy(1, 1), tileCopy(1, 2), tileCopy(1, 3),
+        tileCopy(27, 3),
+        tileCopy(28, 3),
+        tileCopy(9, 1), // matches open chi, MUST NOT produce added kong
+      ];
+      const actions = getSelfActions({ handTiles, openMelds, wallRemaining: 5 });
+      assert.deepEqual(
+        actions.kongOptions.map((k) => `${k.kind}:${k.index}`),
+        ['concealed:0', 'concealed:1', 'added:27', 'added:28'],
+      );
+    });
   });
 
   describe('compareClaims', () => {
@@ -286,12 +379,17 @@ describe('game/rules', () => {
       assert.equal(compareClaims({ type: 'pong', seat: 1 }, { type: 'kong', seat: 2 }, 0), 0);
     });
 
-    it('breaks double-win ties by smallest counter-clockwise distance from discarder', () => {
-      // discarder = 2 -> order is 3 (dist 1), 0 (dist 2), 1 (dist 3)
-      assert.ok(compareClaims({ type: 'win', seat: 3 }, { type: 'win', seat: 0 }, 2) < 0);
-      assert.ok(compareClaims({ type: 'win', seat: 0 }, { type: 'win', seat: 1 }, 2) < 0);
-      assert.ok(compareClaims({ type: 'win', seat: 1 }, { type: 'win', seat: 3 }, 2) > 0);
-      assert.equal(compareClaims({ type: 'win', seat: 0 }, { type: 'win', seat: 0 }, 2), 0);
+    it('breaks double- and triple-win ties from every discarder seat 0..3', () => {
+      for (const discarder of [0, 1, 2, 3]) {
+        const s1 = (discarder + 1) % 4;
+        const s2 = (discarder + 2) % 4;
+        const s3 = (discarder + 3) % 4;
+        assert.ok(compareClaims({ type: 'win', seat: s1 }, { type: 'win', seat: s2 }, discarder) < 0);
+        assert.ok(compareClaims({ type: 'win', seat: s2 }, { type: 'win', seat: s3 }, discarder) < 0);
+        assert.ok(compareClaims({ type: 'win', seat: s1 }, { type: 'win', seat: s3 }, discarder) < 0);
+        assert.ok(compareClaims({ type: 'win', seat: s3 }, { type: 'win', seat: s1 }, discarder) > 0);
+        assert.equal(compareClaims({ type: 'win', seat: s2 }, { type: 'win', seat: s2 }, discarder), 0);
+      }
     });
   });
 
@@ -388,6 +486,62 @@ describe('game/rules', () => {
         },
       });
       assert.equal(selfBlocked.canWin, false);
+
+      // Exact minFan boundary across 0..5 using non-matching flower (discard=0F, self=1F) vs Self-Draw + No Flowers (3F)
+      for (const minFan of [0, 1, 2, 3, 4, 5]) {
+        const resDiscard0 = getDiscardClaims({
+          seat: 0,
+          discarder: 2,
+          tile: discardWinTile,
+          handTiles,
+          openMelds,
+          wallRemaining: 12,
+          ctx: { variant: 'hk-old-style', minFan, maxFan: 10, flowers: [nonMatchingFlower], seatWind: 0, roundWind: 0 },
+        });
+        assert.equal(resDiscard0.canWin, 0 >= minFan, `discard 0F with minFan=${minFan}`);
+
+        const resSelf3 = getSelfActions({
+          handTiles: selfHand,
+          openMelds,
+          wallRemaining: 12,
+          ctx: { variant: 'hk-old-style', minFan, maxFan: 10, flowers: [], seatWind: 0, roundWind: 0 },
+        });
+        assert.equal(resSelf3.canWin, 3 >= minFan, `self 3F with minFan=${minFan}`);
+      }
+
+      // Kong replacement (+1) + Last Tile (+1) + Self-Draw (+1) = 3F pushes a 0F base over minFan: 3
+      const boosted = getSelfActions({
+        handTiles: selfHand,
+        openMelds,
+        wallRemaining: 0,
+        ctx: {
+          variant: 'hk-old-style',
+          minFan: 3,
+          maxFan: 10,
+          flowers: [nonMatchingFlower],
+          isKongReplacement: true,
+          seatWind: 0,
+          roundWind: 0,
+        },
+      });
+      assert.equal(boosted.canWin, true);
+      assert.deepEqual(boosted.kongOptions, []);
+
+      // Heavenly Hand (13F) passes even minFan: 5
+      const heavenly = getSelfActions({
+        handTiles: selfHand,
+        openMelds: [],
+        wallRemaining: 60,
+        ctx: { variant: 'hk-old-style', minFan: 5, maxFan: 8, flowers: [nonMatchingFlower], isFirstTurn: true, isDealer: true, seatWind: 0, roundWind: 0 },
+      });
+      assert.equal(heavenly.canWin, false); // only 11 tiles without 1 open meld!
+      const heavenly14 = tilesFromIndices([1, 2, 3, 4, 4, 4, 12, 12, 13, 13, 13, 21, 22, 23]);
+      assert.equal(getSelfActions({
+        handTiles: heavenly14,
+        openMelds: [],
+        wallRemaining: 60,
+        ctx: { variant: 'hk-old-style', minFan: 5, maxFan: 8, flowers: [nonMatchingFlower], isFirstTurn: true, isDealer: true, seatWind: 0, roundWind: 0 },
+      }).canWin, true);
     });
   });
 });

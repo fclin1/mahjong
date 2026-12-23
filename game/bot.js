@@ -284,6 +284,7 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
   if (Array.isArray(claims.chiOptions) && claims.chiOptions.length > 0) {
     for (const opt of claims.chiOptions) {
       if (!Array.isArray(opt.tileIds) || opt.tileIds.length !== 2) continue;
+      if (opt.tileIds[0] === opt.tileIds[1]) continue;
       const idxA = handIdToIndex.get(opt.tileIds[0]);
       const idxB = handIdToIndex.get(opt.tileIds[1]);
       if (idxA === undefined || idxB === undefined) continue;

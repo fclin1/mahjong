@@ -112,27 +112,98 @@ describe('game/tiles', () => {
     const det = shuffle(small, (min) => min);
     assert.deepEqual(small, [0, 1, 2, 3]);
     assert.deepEqual(det, [1, 2, 3, 0]);
+
+    // Boundary randInt returning max - 1 produces identity permutation
+    const identity = shuffle([0, 1, 2, 3], (_min, max) => max - 1);
+    assert.deepEqual(identity, [0, 1, 2, 3]);
+
+    // Empty and single-item inputs do not invoke randInt or mutate
+    let calls = 0;
+    const countingRand = (min) => {
+      calls += 1;
+      return min;
+    };
+    assert.deepEqual(shuffle([], countingRand), []);
+    assert.deepEqual(shuffle([42], countingRand), [42]);
+    assert.equal(calls, 0);
   });
 
-  it('sortTiles sorts deterministically by index then id without mutating input', () => {
-    const deck = createDeck();
-    const hand = [deck[36], deck[1], deck[0], deck[135], deck[37], deck[2]];
+  it('sortTiles sorts ties, bonus tiles, and empty arrays without mutating input', () => {
+    const deck = createDeck({ includeBonus: true });
+    assert.deepEqual(sortTiles([]), []);
+
+    const hand = [deck[143], deck[36], deck[136], deck[1], deck[0], deck[140], deck[135], deck[37], deck[2]];
     const originalIds = hand.map((t) => t.id);
 
     const sorted = sortTiles(hand);
     assert.notEqual(sorted, hand);
     assert.deepEqual(hand.map((t) => t.id), originalIds);
-    assert.deepEqual(sorted.map((t) => t.id), [0, 1, 2, 36, 37, 135]);
+    assert.deepEqual(sorted.map((t) => t.id), [0, 1, 2, 36, 37, 135, 136, 140, 143]);
   });
 
-  it('countByIndex returns a 34-element count array', () => {
-    const deck = createDeck();
+  it('createDeck handles omitted, empty, false, null, and includeBonus options', () => {
+    assert.equal(createDeck().length, 136);
+    assert.equal(createDeck({}).length, 136);
+    assert.equal(createDeck({ includeBonus: false }).length, 136);
+    assert.equal(createDeck(null).length, 136);
+    const hk = createDeck({ includeBonus: true });
+    assert.equal(hk.length, 144);
+    assert.equal(new Set(hk.map((t) => t.id)).size, 144);
+    for (let i = 0; i < BONUS_DEFS.length; i++) {
+      assert.equal(Object.isFrozen(BONUS_DEFS[i]), true);
+      assert.equal(Object.isFrozen(ALL_TILE_DEFS[34 + i]), true);
+    }
+  });
+
+  it('countByIndex ignores bonus tiles and rejects invalid indices', () => {
+    const deck = createDeck({ includeBonus: true });
     const counts = countByIndex([deck[0], deck[1], deck[4], deck[135]]);
     assert.equal(counts.length, 34);
     assert.equal(counts[0], 2);
     assert.equal(counts[1], 1);
     assert.equal(counts[33], 1);
     assert.equal(counts.reduce((sum, n) => sum + n, 0), 4);
+
+    assert.deepEqual(countByIndex([]), new Array(34).fill(0));
+    assert.deepEqual(countByIndex([{ index: 34 }, { index: 41 }]), new Array(34).fill(0));
+    assert.throws(() => countByIndex([{ index: -1 }]), RangeError);
+    assert.throws(() => countByIndex([{ index: 42 }]), RangeError);
+    assert.throws(() => countByIndex([{ index: 1.5 }]), RangeError);
+    assert.throws(() => countByIndex([{ index: NaN }]), RangeError);
+  });
+
+  it('isBonusTile handles null, undefined, standard, flower, and season tiles', () => {
+    const deck = createDeck({ includeBonus: true });
+    assert.equal(isBonusTile(null), false);
+    assert.equal(isBonusTile(undefined), false);
+    assert.equal(isBonusTile({}), false);
+    assert.equal(isBonusTile(deck[0]), false);
+    assert.equal(isBonusTile(deck[135]), false);
+    for (let id = 136; id <= 143; id++) {
+      assert.equal(isBonusTile(deck[id]), true);
+    }
+  });
+
+  it('validates suitOfIndex and isNumberedSuit at exact boundaries', () => {
+    assert.equal(isNumberedSuit(0), true);
+    assert.equal(isNumberedSuit(8), true);
+    assert.equal(isNumberedSuit(9), true);
+    assert.equal(isNumberedSuit(17), true);
+    assert.equal(isNumberedSuit(18), true);
+    assert.equal(isNumberedSuit(26), true);
+    assert.equal(isNumberedSuit(27), false);
+    assert.equal(isNumberedSuit(33), false);
+    assert.equal(isNumberedSuit(34), false);
+    assert.equal(isNumberedSuit(41), false);
+    assert.equal(suitOfIndex(0), 'wan');
+    assert.equal(suitOfIndex(8), 'wan');
+    assert.equal(suitOfIndex(9), 'tong');
+    assert.equal(suitOfIndex(17), 'tong');
+    assert.equal(suitOfIndex(18), 'suo');
+    assert.equal(suitOfIndex(26), 'suo');
+    assert.equal(suitOfIndex(27), 'wind');
+    assert.equal(suitOfIndex(33), 'dragon');
+    assert.throws(() => suitOfIndex(41), RangeError);
   });
 
   it('supports HK 144-tile bonus deck (Flowers and Seasons) while keeping defaults 136', () => {

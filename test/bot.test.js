@@ -55,6 +55,17 @@ describe('game/bot', () => {
         selfActions: { canWin: false, kongOptions: [] },
       });
       assert.equal(none, null);
+      assert.equal(chooseSelfAction({ handTiles: [], openMelds: [], selfActions: null }), null);
+
+      const concealedOnly = chooseSelfAction({
+        handTiles: [],
+        openMelds: [],
+        selfActions: {
+          canWin: false,
+          kongOptions: [{ kind: 'concealed', index: 5, tileIds: [20, 21, 22, 23] }],
+        },
+      });
+      assert.deepEqual(concealedOnly, { type: 'kong', kind: 'concealed', index: 5, tileIds: [20, 21, 22, 23] });
     });
   });
 
@@ -164,6 +175,61 @@ describe('game/bot', () => {
         discardedTile: tileCopy(27, 0),
       });
       assert.deepEqual(decision, { type: 'pass' });
+      assert.deepEqual(
+        chooseClaim({ handTiles: [], openMelds: [], claims: null, discardedTile: null }),
+        { type: 'pass' },
+      );
+    });
+
+    it('ignores malformed/illegal kong and chi options including duplicate chi tileIds', () => {
+      const handTiles = tilesFromIndices([3, 4, 27, 28, 29, 30, 31]);
+      const decision = chooseClaim({
+        handTiles,
+        openMelds: [],
+        claims: {
+          canWin: false,
+          kongOption: { kind: 'discard', index: 4, tileIds: [999, 998, 997] },
+          canPong: true, // only 1 copy of index 4 in hand -> illegal!
+          chiOptions: [
+            { tileIds: [tileCopy(3, 0).id, tileCopy(3, 0).id], indices: [3, 3] }, // duplicate id!
+          ],
+        },
+        discardedTile: tileCopy(4, 1),
+      });
+      assert.deepEqual(decision, { type: 'pass' });
+    });
+
+    it('picks the best multi-Chi option and respects HK wind/dragon priorities', () => {
+      const handTiles = tilesFromIndices([2, 3, 5, 6, 9, 9, 9, 18, 18, 18, 27, 29, 31]);
+      const discardedFiveW = tileCopy(4, 1);
+      const hkDeck = createDeck({ includeBonus: true });
+      const claims = getDiscardClaims({
+        seat: 1,
+        discarder: 0,
+        tile: discardedFiveW,
+        handTiles: [...handTiles, hkDeck[136]],
+        openMelds: [],
+        wallRemaining: 20,
+      });
+      assert.ok(claims.chiOptions.length >= 2);
+      const choice = chooseClaim({
+        handTiles,
+        openMelds: [],
+        claims,
+        discardedTile: discardedFiveW,
+        ctx: { variant: 'hk-old-style', seatWind: 0, roundWind: 0 },
+      });
+      assert.equal(choice.type, 'chi');
+      assert.ok(claims.chiOptions.some((c) => c.tileIds[0] === choice.tileIds[0] && c.tileIds[1] === choice.tileIds[1]));
+
+      // Already complete sequence with junk in HK mode still passes useless Chi
+      const completeHand = tilesFromIndices([3, 4, 5, 9, 9, 9, 18, 18, 18, 27, 27, 31, 32]);
+      const fiveW = tileCopy(4, 2);
+      const chiOnly = getDiscardClaims({ seat: 1, discarder: 0, tile: fiveW, handTiles: completeHand, openMelds: [], wallRemaining: 20 });
+      assert.deepEqual(
+        chooseClaim({ handTiles: completeHand, openMelds: [], claims: chiOnly, discardedTile: fiveW, ctx: { variant: 'hk-old-style', seatWind: 0, roundWind: 0 } }),
+        { type: 'pass' },
+      );
     });
   });
 
@@ -241,6 +307,23 @@ describe('game/bot', () => {
         ctx: { variant: 'hk-old-style', seatWind: 0, roundWind: 0 },
       });
       assert.equal(DECK[termId].index, 8);
+    });
+
+    it('never selects bonus tiles and handles 4 identical copies cleanly', () => {
+      const hkDeck = createDeck({ includeBonus: true });
+      const withBonus = [
+        hkDeck[136],
+        hkDeck[140],
+        ...tilesFromIndices([0, 0, 0, 0, 9, 10, 11, 18, 19, 20, 22, 22, 27]),
+      ];
+      const tileId = chooseDiscard({ handTiles: withBonus, openMelds: [] });
+      assert.ok(tileId < 136);
+      assert.ok(withBonus.some((t) => t.id === tileId));
+      assert.equal(DECK[tileId].index, 27);
+
+      const fourOnly = [tileCopy(5, 0), tileCopy(5, 1), tileCopy(5, 2), tileCopy(5, 3)];
+      const pickedFour = chooseDiscard({ handTiles: fourOnly, openMelds: [] });
+      assert.ok(fourOnly.some((t) => t.id === pickedFour));
     });
   });
 });

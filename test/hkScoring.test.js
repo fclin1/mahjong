@@ -253,6 +253,89 @@ describe('game/hkScoring', () => {
       // No flowers = +2, Full Flush = +7 -> 9
       assert.equal(notNineGates.rawFan, 9);
     });
+
+    it('detects Nine Gates in all 3 numbered suits with every extra tile 1..9 and rejects extra suit/honors', () => {
+      for (const base of [0, 9, 18]) {
+        for (let extra = 0; extra <= 8; extra++) {
+          const indices = [
+            base, base, base,
+            base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7,
+            base + 8, base + 8, base + 8,
+            base + extra,
+          ];
+          const res = evaluateHkHand({
+            closedTiles: tilesFromIndices(indices),
+            openMelds: [],
+            flowers: [],
+            winType: 'self_draw',
+            seatWind: 0,
+            roundWind: 0,
+            maxFan: 8,
+          });
+          assert.equal(res.isLimit, true, `suit ${base} extra ${extra}`);
+          assert.equal(res.rawFan, 13);
+          assert.equal(res.cappedFan, 8);
+          assert.deepEqual(ids(res), ['nine_gates']);
+        }
+      }
+
+      // Thirteen Orphans valid across every orphan pair (all 13 indices)
+      const orphanIndices = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+      for (const pairIdx of orphanIndices) {
+        const res = evaluateHkHand({
+          closedTiles: tilesFromIndices([...orphanIndices, pairIdx]),
+          openMelds: [],
+          flowers: [bonusTile(34)],
+          winType: 'discard',
+          seatWind: 'E',
+          roundWind: 'S',
+          maxFan: 13,
+        });
+        assert.equal(res.isLimit, true, `orphan pair ${pairIdx}`);
+        assert.deepEqual(ids(res), ['thirteen_orphans']);
+      }
+
+      // Extra honor breaks Nine Gates (becomes Half Flush)
+      const withHonor = evaluateHkHand({
+        closedTiles: tilesFromIndices([0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 31, 31, 31]),
+        openMelds: [],
+        flowers: [],
+        winType: 'discard_win',
+        seatWind: 0,
+        roundWind: 0,
+        maxFan: 13,
+      });
+      assert.equal(withHonor.isLimit, false);
+      assert.ok(ids(withHonor).includes('half_flush'));
+
+      // Earthly Hand requires non-dealer + discard win (self-draw non-dealer is NOT Earthly)
+      const stdWin = tilesFromIndices([0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 31, 31]);
+      const notEarthly = evaluateHkHand({
+        closedTiles: stdWin,
+        openMelds: [],
+        flowers: [],
+        winType: 'self_draw',
+        seatWind: 1,
+        roundWind: 0,
+        isFirstTurn: true,
+        isDealer: false,
+        maxFan: 13,
+      });
+      assert.equal(notEarthly.isLimit, false);
+
+      // Highest Limit wins when multiple overlap (Big Four Winds 13 > All Honors 10)
+      const b4wAllHonors = evaluateHkHand({
+        closedTiles: tilesFromIndices([31, 31]),
+        openMelds: [openPong(27), openPong(28), openPong(29), openPong(30)],
+        flowers: [bonusTile(34)],
+        winType: 'discard_win',
+        seatWind: 0,
+        roundWind: 0,
+        maxFan: 13,
+      });
+      assert.equal(b4wAllHonors.rawFan, 13);
+      assert.deepEqual(ids(b4wAllHonors), ['big_four_winds']);
+    });
   });
 
   describe('Regular patterns and flowers', () => {
@@ -343,6 +426,57 @@ describe('game/hkScoring', () => {
       assert.ok(ids(mixedTerm).includes('mixed_terminals'));
       assert.ok(ids(mixedTerm).includes('all_pongs'));
       assert.equal(mixedTerm.rawFan, 4); // 3 + 1
+
+      // Double South + open pong/added kong breaks concealed_hand
+      const doubleSouth = evaluateHkHand({
+        closedTiles: tilesFromIndices([1, 2, 3, 12, 13, 14, 21, 22, 23, 5, 5]),
+        openMelds: [openKong(28, 'added')],
+        flowers: [bonusTile(34)], // non-matching for South (seatWind=1)
+        winType: 'discard_win',
+        seatWind: 'S',
+        roundWind: 'S',
+        maxFan: 13,
+      });
+      assert.ok(ids(doubleSouth).includes('round_wind'));
+      assert.ok(ids(doubleSouth).includes('seat_wind'));
+      assert.ok(!ids(doubleSouth).includes('concealed_hand'));
+      assert.equal(doubleSouth.rawFan, 2);
+
+      // Common Hand accepts honor pair (consistent with HK_SCORING_GUIDE)
+      const commonHonorPair = evaluateHkHand({
+        closedTiles: tilesFromIndices([0, 1, 2, 9, 10, 11, 18, 19, 20, 31, 31]),
+        openMelds: [openChi([3, 4, 5])],
+        flowers: [bonusTile(35)],
+        winType: 'discard',
+        seatWind: 'E',
+        roundWind: 'E',
+        maxFan: 10,
+      });
+      assert.deepEqual(ids(commonHonorPair), ['common_hand']);
+      assert.equal(commonHonorPair.rawFan, 1);
+
+      // Out-of-range maxFan clamps cleanly (negative -> 0, >13 -> 13)
+      const clampedLow = evaluateHkHand({
+        closedTiles: tilesFromIndices([0, 0, 0, 1, 1, 1, 2, 2, 2, 13, 13, 13, 26, 26]),
+        openMelds: [],
+        flowers: [],
+        winType: 'discard_win',
+        seatWind: 0,
+        roundWind: 0,
+        maxFan: -5,
+      });
+      assert.equal(clampedLow.cappedFan, 0);
+      assert.equal(clampedLow.pointsPerOpponent, 1);
+      const clampedHigh = evaluateHkHand({
+        closedTiles: tilesFromIndices([0, 0, 0, 1, 1, 1, 2, 2, 2, 13, 13, 13, 26, 26]),
+        openMelds: [],
+        flowers: [],
+        winType: 'discard_win',
+        seatWind: 0,
+        roundWind: 0,
+        maxFan: 99,
+      });
+      assert.equal(clampedHigh.cappedFan, clampedHigh.rawFan);
     });
 
     it('scores flower and season rules accurately (All 8, All 4 Flowers/Seasons, Seat Match, No Flowers)', () => {
@@ -386,6 +520,71 @@ describe('game/hkScoring', () => {
       assert.ok(!ids(allEight).includes('seat_flower'));
       assert.ok(!ids(allEight).includes('seat_season'));
       assert.equal(allEight.rawFan, 9); // 1 + 8
+
+      // All 4 Flowers + matching Seat Season = 1 common + 2 + 1 = 4
+      const allFSeatS = evaluateHkHand({
+        ...base,
+        flowers: [34, 35, 36, 37, 39].map(bonusTile),
+      });
+      assert.ok(ids(allFSeatS).includes('all_flowers'));
+      assert.ok(ids(allFSeatS).includes('seat_season'));
+      assert.equal(allFSeatS.rawFan, 4);
+
+      // All 4 Seasons + non-matching Flower = 1 common + 2 = 3
+      const allSNonMatchF = evaluateHkHand({
+        ...base,
+        flowers: [38, 39, 40, 41, 34].map(bonusTile),
+      });
+      assert.ok(ids(allSNonMatchF).includes('all_seasons'));
+      assert.ok(!ids(allSNonMatchF).includes('seat_flower'));
+      assert.equal(allSNonMatchF.rawFan, 3);
+
+      // Wrong seat flower only = 0 flower fan
+      const wrongSeat = evaluateHkHand({ ...base, flowers: [bonusTile(34)] });
+      assert.deepEqual(ids(wrongSeat), ['common_hand']);
+      assert.equal(wrongSeat.rawFan, 1);
+
+      // Matching across all 4 seat winds numeric and string
+      const windChars = ['E', 'S', 'W', 'N'];
+      for (let w = 0; w < 4; w++) {
+        const numMatch = evaluateHkHand({
+          ...base,
+          seatWind: w,
+          flowers: [bonusTile(34 + w), bonusTile(38 + w)],
+        });
+        const strMatch = evaluateHkHand({
+          ...base,
+          seatWind: windChars[w],
+          flowers: [bonusTile(34 + w), bonusTile(38 + w)],
+        });
+        assert.equal(numMatch.rawFan, 3);
+        assert.equal(strMatch.rawFan, 3);
+      }
+
+      // Guide fan values match actual definitions/payout table
+      const expectedGuideFans = {
+        heavenly_hand: 13, earthly_hand: 13, thirteen_orphans: 13, nine_gates: 13,
+        big_four_winds: 13, four_kongs: 13, all_honors: 10, all_terminals: 10, big_three_dragons: 8,
+        full_flush: 7, small_four_winds: 6, small_three_dragons: 5, half_flush: 3, all_pongs: 3,
+        mixed_terminals: 1, common_hand: 1, concealed_hand: 1, self_draw: 1, dragon_pong: 1,
+        round_wind: 1, seat_wind: 1, kong_replacement: 1, last_tile: 1,
+        all_eight_flowers: 8, all_flowers: 2, all_seasons: 2, seat_flower: 1, seat_season: 1, no_flowers: 2,
+      };
+      for (const entry of [
+        ...HK_SCORING_GUIDE.limitHands,
+        ...HK_SCORING_GUIDE.patterns,
+        ...HK_SCORING_GUIDE.flowers,
+      ]) {
+        assert.equal(entry.fan, expectedGuideFans[entry.id], `guide mismatch for ${entry.id}`);
+      }
+      for (let f = 0; f < HK_PAYOUT_TABLE.length; f++) {
+        assert.deepEqual(HK_SCORING_GUIDE.payoutTable[f], {
+          fan: f,
+          perOpponent: HK_PAYOUT_TABLE[f],
+          selfDrawTotal: HK_PAYOUT_TABLE[f] * 3,
+          discardTotal: HK_PAYOUT_TABLE[f] * 2,
+        });
+      }
     });
 
     it('returns valid: false for non-winning hands', () => {
@@ -416,6 +615,27 @@ describe('game/hkScoring', () => {
 
       const dr = computeRoundPayout({ winnerSeat: null, discarderSeat: null, winType: 'draw', cappedFan: 0 });
       assert.deepEqual(dr, [0, 0, 0, 0]);
+
+      // All 14 fan indices 0..13 across all 4 seats stay zero-sum
+      for (let fan = 0; fan < HK_PAYOUT_TABLE.length; fan++) {
+        const base = HK_PAYOUT_TABLE[fan];
+        for (let winner = 0; winner < 4; winner++) {
+          const selfDeltas = computeRoundPayout({ winnerSeat: winner, discarderSeat: null, winType: 'self_draw', cappedFan: fan });
+          assert.equal(selfDeltas[winner], base * 3);
+          assert.equal(selfDeltas.reduce((a, b) => a + b, 0), 0);
+
+          const discarder = (winner + 1) % 4;
+          const discDeltas = computeRoundPayout({ winnerSeat: winner, discarderSeat: discarder, winType: 'discard_win', cappedFan: fan });
+          assert.equal(discDeltas[winner], base * 2);
+          assert.equal(discDeltas[discarder], -base * 2);
+          assert.equal(discDeltas.reduce((a, b) => a + b, 0), 0);
+        }
+      }
+
+      // Guard: discarder === winner produces zero transfer; out-of-range cappedFan clamps
+      assert.deepEqual(computeRoundPayout({ winnerSeat: 1, discarderSeat: 1, winType: 'discard_win', cappedFan: 5 }), [0, 0, 0, 0]);
+      assert.deepEqual(computeRoundPayout({ winnerSeat: 0, discarderSeat: 2, winType: 'discard_win', cappedFan: -4 }), [2, 0, -2, 0]);
+      assert.deepEqual(computeRoundPayout({ winnerSeat: 0, discarderSeat: 2, winType: 'discard_win', cappedFan: 99 }), [768, 0, -768, 0]);
     });
   });
 
@@ -463,7 +683,7 @@ describe('game/hkScoring', () => {
       assert.ok(hintIds.includes('full_flush'));
     });
 
-    it('locks Big Three Dragons limit and caps at maxFan', () => {
+    it('locks Big Three Dragons limit, caps at maxFan, and suppresses flower/pattern hints', () => {
       const live = evaluateLiveHkFan({
         closedTiles: tilesFromIndices([0, 1, 2, 3, 4]),
         openMelds: [openPong(31), openPong(32), openPong(33)],
@@ -476,8 +696,68 @@ describe('game/hkScoring', () => {
       assert.equal(live.isLimit, true);
       assert.equal(live.lockedFan, 8);
       assert.equal(live.meetsMinFan, true);
-      assert.equal(live.items[0].id, 'big_three_dragons');
+      assert.deepEqual(live.items.map((x) => x.id), ['big_three_dragons']);
       assert.equal(live.items[0].locked, true);
+
+      const withFlower = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1, 2, 3, 4]),
+        openMelds: [openPong(31), openPong(32), openPong(33)],
+        flowers: [bonusTile(34)],
+        seatWind: 0,
+        roundWind: 0,
+        minFan: 3,
+        maxFan: 13,
+      });
+      assert.deepEqual(withFlower.items.map((x) => x.id), ['big_three_dragons']);
+    });
+
+    it('formats all 3 dragons, Double South, concealed vs open Kongs, bonus groups, All Honors, 2-suit hand, empty hand, and minFan 0', () => {
+      const allDragons = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1]),
+        openMelds: [openPong(31), openPong(32)],
+        flowers: [34, 35, 36, 37, 38, 39, 40, 41].map(bonusTile),
+        seatWind: 'S',
+        roundWind: 'S',
+        minFan: 3,
+        maxFan: 13,
+      });
+      const dragonNames = allDragons.items.filter((i) => i.id === 'dragon_pong').map((i) => i.name);
+      assert.deepEqual(dragonNames, ['Red Dragon', 'Green Dragon']);
+      assert.ok(allDragons.items.some((i) => i.id === 'all_eight_flowers' && i.name === 'All 8 Bonus' && i.locked));
+
+      const whiteDragonConcealed = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([27, 27, 28, 28]),
+        openMelds: [openKong(33, 'concealed'), openKong(28, 'concealed')],
+        flowers: [34, 35, 36, 37].map(bonusTile),
+        seatWind: 'S',
+        roundWind: 'S',
+        minFan: 3,
+        maxFan: 13,
+      });
+      assert.ok(whiteDragonConcealed.items.some((i) => i.name === 'White Dragon' && i.locked));
+      assert.ok(whiteDragonConcealed.items.some((i) => i.id === 'round_wind' && i.name === 'Round South' && i.locked));
+      assert.ok(whiteDragonConcealed.items.some((i) => i.id === 'seat_wind' && i.name === 'Seat South' && i.locked));
+      assert.ok(whiteDragonConcealed.items.some((i) => i.id === 'all_flowers' && i.locked));
+      assert.ok(whiteDragonConcealed.items.some((i) => i.id === 'concealed_hand' && !i.locked));
+      assert.ok(whiteDragonConcealed.items.some((i) => i.id === 'all_honors' && !i.locked));
+
+      const twoSuitOpen = evaluateLiveHkFan({
+        closedTiles: tilesFromIndices([0, 1, 9, 10]),
+        openMelds: [openKong(18, 'discard')],
+        flowers: [],
+        seatWind: 0,
+        roundWind: 0,
+        minFan: 0,
+        maxFan: 10,
+      });
+      assert.equal(twoSuitOpen.meetsMinFan, true);
+      assert.ok(!twoSuitOpen.items.some((i) => i.id === 'concealed_hand'));
+      assert.ok(!twoSuitOpen.items.some((i) => ['full_flush', 'half_flush', 'all_honors'].includes(i.id)));
+
+      const empty = evaluateLiveHkFan({ closedTiles: [], openMelds: [], flowers: [], seatWind: 0, roundWind: 0, minFan: 3, maxFan: 10 });
+      assert.equal(empty.lockedFan, 0);
+      assert.equal(empty.meetsMinFan, false);
+      assert.ok(!empty.items.some((i) => ['full_flush', 'half_flush', 'all_honors'].includes(i.id)));
     });
   });
 });
