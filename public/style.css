@@ -2332,15 +2332,26 @@ body {
   .gs-sparks,
   .gs-sheen,
   .fd-ring,
-  .fd-sparks {
+  .fd-sparks,
+  .win-ring,
+  .win-sparks,
+  .win-sheen {
     display: none;
   }
 
   .fd-card,
   .fd-tiles .mj-tile,
   .flower-strip .mj-tile.is-flower-new,
-  .my-hand .mj-tile.is-bonus-redraw {
+  .my-hand .mj-tile.is-bonus-redraw,
+  .win-tile-slot .mj-tile,
+  .seat-zone.is-winner-celebration {
     animation: none !important;
+  }
+
+  .win-backdrop,
+  .win-card,
+  .win-overlay.is-discarder .win-card {
+    animation: gs-backdrop-fade 900ms ease forwards;
   }
 
   .gs-backdrop {
@@ -2547,6 +2558,364 @@ body {
   .fd-tiles .mj-tile {
     width: 54px;
     height: 72px;
+  }
+}
+
+/* ==========================================================================
+   Winning Celebration Overlay (plays before Round-End summary modal)
+   ========================================================================== */
+
+.win-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+/* Perspective variants: Winner (gold default), Other player (calm silver-emerald), Discarder (crimson dealt-in) */
+.win-overlay.is-other .win-backdrop {
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(16, 38, 30, 0.36) 0%,
+    rgba(5, 16, 12, 0.72) 60%,
+    rgba(3, 10, 8, 0.84) 100%
+  );
+}
+
+.win-overlay.is-other .win-ring {
+  border-color: rgba(191, 210, 197, 0.7);
+  box-shadow: 0 0 22px rgba(135, 163, 146, 0.25);
+}
+
+.win-overlay.is-other .win-ring-2 {
+  border-color: rgba(87, 196, 148, 0.55);
+  box-shadow: 0 0 20px rgba(87, 196, 148, 0.22);
+}
+
+.win-overlay.is-other .win-sparks {
+  opacity: 0.45;
+}
+
+.win-overlay.is-other .win-card {
+  border-color: rgba(223, 192, 122, 0.72);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65), 0 0 26px rgba(223, 192, 122, 0.2);
+}
+
+.win-overlay.is-discarder .win-backdrop {
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(116, 26, 26, 0.42) 0%,
+    rgba(22, 8, 10, 0.76) 62%,
+    rgba(8, 3, 4, 0.88) 100%
+  );
+}
+
+.win-overlay.is-discarder .win-ring {
+  border-color: #ef8a84;
+  box-shadow: 0 0 28px rgba(226, 107, 100, 0.5);
+}
+
+.win-overlay.is-discarder .win-ring-2 {
+  border-color: rgba(226, 107, 100, 0.55);
+  box-shadow: 0 0 22px rgba(194, 39, 45, 0.42);
+}
+
+.win-overlay.is-discarder .win-sparks {
+  opacity: 0.55;
+  filter: saturate(0.8) hue-rotate(-15deg);
+}
+
+.win-overlay.is-discarder .win-card {
+  background: radial-gradient(circle at 50% 15%, rgba(86, 30, 32, 0.96) 0%, rgba(28, 12, 14, 0.98) 74%);
+  border-color: #e88982;
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.72),
+    0 0 38px rgba(226, 107, 100, 0.36),
+    inset 0 1px 0 rgba(255, 224, 220, 0.3);
+  animation: win-card-pop-shake 2400ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.win-overlay.is-discarder .win-glyph {
+  color: #ffc2bd;
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.6), 0 0 26px rgba(226, 107, 100, 0.52);
+}
+
+.win-overlay.is-discarder .win-winner {
+  color: #ffd4d0;
+}
+
+.win-fan-pill.is-negative {
+  background: rgba(226, 107, 100, 0.22);
+  border-color: rgba(226, 107, 100, 0.75);
+  color: #ffd0cd;
+}
+
+.seat-zone.is-discarder-flash {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--danger), 0 0 24px rgba(226, 107, 100, 0.45);
+}
+
+@keyframes win-card-pop-shake {
+  0% { opacity: 0; transform: scale(0.74) translateY(16px); }
+  12% { opacity: 1; transform: scale(1.03) translateY(-2px); }
+  16% { transform: scale(1) translateX(-7px); }
+  20% { transform: scale(1) translateX(7px); }
+  24% { transform: scale(1) translateX(-4px); }
+  28% { transform: scale(1) translateX(0); }
+  84% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(0.98) translateY(8px); }
+}
+
+.win-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(64, 42, 10, 0.36) 0%,
+    rgba(6, 22, 16, 0.72) 60%,
+    rgba(3, 12, 9, 0.84) 100%
+  );
+  animation: win-backdrop-fade 2400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.win-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 380px;
+  height: 380px;
+}
+
+.win-ring {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  border: 2.5px solid var(--brass-bright);
+  box-shadow: 0 0 32px var(--brass-glow), inset 0 0 22px rgba(242, 217, 153, 0.32);
+  opacity: 0;
+  animation: win-ring-expand 1400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.win-ring-2 {
+  border-color: #f48ca3;
+  box-shadow: 0 0 28px rgba(226, 107, 100, 0.45);
+  animation-delay: 180ms;
+  animation-duration: 1550ms;
+}
+
+.win-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.win-spark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  margin-top: -4.5px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #fff9e3 0%, var(--brass-bright) 58%, var(--brass) 100%);
+  box-shadow: 0 0 12px var(--brass-glow);
+  opacity: 0;
+  animation: win-spark-burst 1350ms cubic-bezier(0.14, 1, 0.28, 1) var(--delay, 60ms) forwards;
+}
+
+.win-spark.is-emerald {
+  background: linear-gradient(135deg, #effff8 0%, var(--jade) 70%, #157a4a 100%);
+  box-shadow: 0 0 12px var(--jade-glow);
+}
+
+.win-spark.is-crimson {
+  background: linear-gradient(135deg, #ffe9ee 0%, #f07b8f 65%, #c2272d 100%);
+  box-shadow: 0 0 12px rgba(217, 72, 98, 0.55);
+}
+
+.win-card {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 280px;
+  padding: 22px 32px 16px;
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(circle at 50% 15%, rgba(56, 110, 82, 0.96) 0%, rgba(12, 34, 25, 0.98) 72%);
+  border: 2.5px solid var(--brass-bright);
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.68),
+    0 0 46px rgba(242, 217, 153, 0.42),
+    inset 0 1px 0 rgba(255, 250, 232, 0.45);
+  text-align: center;
+  animation: win-card-pop 2400ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.win-sheen {
+  position: absolute;
+  top: -40%;
+  left: -70%;
+  width: 55%;
+  height: 180%;
+  transform: rotate(24deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 250, 232, 0) 0%,
+    rgba(255, 250, 232, 0.4) 50%,
+    rgba(255, 250, 232, 0) 100%
+  );
+  animation: gs-sheen-sweep 1100ms ease-out 240ms forwards;
+}
+
+.win-glyph {
+  position: relative;
+  z-index: 1;
+  font-size: 3.4rem;
+  font-weight: 800;
+  line-height: 1.02;
+  color: var(--brass-bright);
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 28px rgba(242, 217, 153, 0.55);
+}
+
+.win-title {
+  position: relative;
+  z-index: 1;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ivory);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+.win-winner {
+  position: relative;
+  z-index: 1;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #b7f5db;
+}
+
+.win-tile-slot {
+  position: relative;
+  z-index: 1;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.win-tile-slot .mj-tile {
+  width: 72px;
+  height: 96px;
+  animation: win-tile-slam 560ms cubic-bezier(0.2, 0.95, 0.28, 1) 200ms backwards;
+}
+
+.win-fan-pill {
+  position: relative;
+  z-index: 1;
+  margin-top: 4px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(223, 192, 122, 0.22);
+  border: 1px solid var(--brass);
+  color: var(--brass-bright);
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.win-skip-hint {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+  letter-spacing: 0.04em;
+}
+
+.seat-zone.is-winner-celebration {
+  border-color: var(--brass-bright);
+  box-shadow: 0 0 0 2px var(--brass-bright), 0 0 28px rgba(242, 217, 153, 0.55);
+  animation: win-seat-pulse 900ms ease-in-out 2;
+}
+
+@keyframes win-backdrop-fade {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  84% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+
+@keyframes win-ring-expand {
+  0% { opacity: 0.9; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(2.2); }
+}
+
+@keyframes win-spark-burst {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--angle, 0deg)) translateX(28px) rotate(45deg) scale(0.5);
+  }
+  18% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--angle, 0deg)) translateX(var(--dist, 168px)) rotate(265deg) scale(0.15);
+  }
+}
+
+@keyframes win-card-pop {
+  0% { opacity: 0; transform: scale(0.7) translateY(16px); }
+  14% { opacity: 1; transform: scale(1.05) translateY(-4px); }
+  22% { opacity: 1; transform: scale(1) translateY(0); }
+  84% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(1.04) translateY(-10px); }
+}
+
+@keyframes win-tile-slam {
+  0% { opacity: 0; transform: scale(1.45) translateY(-18px); filter: brightness(1.35); }
+  65% { opacity: 1; transform: scale(0.96) translateY(2px); filter: brightness(1.12); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+}
+
+@keyframes win-seat-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--brass-bright), 0 0 18px rgba(242, 217, 153, 0.35); }
+  50% { box-shadow: 0 0 0 3px var(--brass-bright), 0 0 38px rgba(242, 217, 153, 0.72); }
+}
+
+@media (max-width: 768px) {
+  .win-stage {
+    width: 300px;
+    height: 320px;
+  }
+
+  .win-card {
+    min-width: 240px;
+    padding: 18px 22px 14px;
+  }
+
+  .win-glyph {
+    font-size: 2.75rem;
+  }
+
+  .win-title {
+    font-size: 1.2rem;
+  }
+
+  .win-tile-slot .mj-tile {
+    width: 58px;
+    height: 77px;
   }
 }
 

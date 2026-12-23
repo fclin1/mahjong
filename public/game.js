@@ -169,6 +169,13 @@
     fdTiles: $('fd-tiles'),
     fdSub: $('fd-sub'),
 
+    winOverlay: $('win-overlay'),
+    winGlyph: $('win-glyph'),
+    winTitle: $('win-title'),
+    winWinner: $('win-winner'),
+    winTileSlot: $('win-tile-slot'),
+    winFanPill: $('win-fan-pill'),
+
     roundEndModal: $('round-end-modal'),
     roundEndBadge: $('round-end-badge'),
     roundEndTitle: $('round-end-title'),
@@ -223,6 +230,10 @@
     pendingBonusRedraw: false,
     flowerDrawTimer: null,
     showFanTracker: loadShowFanTracker(),
+    winIntroPending: false,
+    winAnimTimer: null,
+    winSeatKey: null,
+    discarderSeatKey: null,
   };
 
   // Same-origin Socket.IO connection (no hardcoded hostnames/ports)
@@ -1556,9 +1567,144 @@
   // Round-End Modal & HK Scoring Guide
   // =========================================================================
 
+  function isWinOverlayOpen() {
+    return Boolean(el.winOverlay && !el.winOverlay.classList.contains('hidden'));
+  }
+
+  function clearWinAnimation(showSummary = false) {
+    if (app.winAnimTimer) {
+      clearTimeout(app.winAnimTimer);
+      app.winAnimTimer = null;
+    }
+    if (app.winSeatKey && el.zones[app.winSeatKey]) {
+      el.zones[app.winSeatKey].classList.remove('is-winner-celebration');
+    }
+    if (app.discarderSeatKey && el.zones[app.discarderSeatKey]) {
+      el.zones[app.discarderSeatKey].classList.remove('is-discarder-flash');
+    }
+    app.winSeatKey = null;
+    app.discarderSeatKey = null;
+    app.winIntroPending = false;
+    if (el.winOverlay) {
+      el.winOverlay.classList.add('hidden');
+      el.winOverlay.classList.remove('is-other', 'is-discarder');
+    }
+    if (showSummary) {
+      renderRoundEndModal();
+    }
+  }
+
+  function triggerWinAnimation(state) {
+    clearWinAnimation(false);
+    if (!state || !state.roundResult || state.roundResult.type === 'draw') return;
+    if (!el.winOverlay || !el.winTileSlot) return;
+
+    const result = state.roundResult;
+    const isSelfDraw = result.type === 'self_draw';
+    const hkActive = isHkMode(state);
+    const hkScore = hkActive && result.hkScore ? result.hkScore : null;
+    const seats = Array.isArray(state.seats) ? state.seats : [];
+    const winnerSeat = typeof result.winnerSeat === 'number' ? result.winnerSeat : null;
+    const discarderSeat = typeof result.discarderSeat === 'number' ? result.discarderSeat : null;
+    const winnerInfo = winnerSeat !== null ? seats[winnerSeat] : null;
+    const winnerName = winnerInfo && winnerInfo.name ? winnerInfo.name : `Seat ${winnerSeat !== null ? winnerSeat + 1 : '?'}`;
+    const isMe = winnerSeat !== null && winnerSeat === state.mySeat;
+    const isDiscarder = !isSelfDraw && discarderSeat !== null && discarderSeat === state.mySeat;
+
+    el.winOverlay.classList.toggle('is-other', !isMe && !isDiscarder);
+    el.winOverlay.classList.toggle('is-discarder', isDiscarder);
+
+    if (el.winGlyph) {
+      if (isDiscarder) {
+        el.winGlyph.textContent = hkActive ? '出衝' : '胡';
+      } else {
+        el.winGlyph.textContent = isSelfDraw ? '自摸' : (hkActive ? '食糊' : '胡');
+      }
+    }
+    if (el.winTitle) {
+      if (isDiscarder) {
+        el.winTitle.textContent = 'Dealt In';
+      } else {
+        el.winTitle.textContent = isSelfDraw ? 'Self-Draw Win' : 'Winning Hand';
+      }
+    }
+    if (el.winWinner) {
+      if (isMe) {
+        el.winWinner.textContent = 'You Win!';
+      } else if (isDiscarder) {
+        el.winWinner.textContent = `${winnerName} won off your discard`;
+      } else {
+        el.winWinner.textContent = `${winnerName} Wins!`;
+      }
+    }
+
+    clearChildren(el.winTileSlot);
+    if (result.winningTile) {
+      el.winTileSlot.appendChild(renderTileNode(result.winningTile, { winning: true }));
+    }
+
+    if (el.winFanPill) {
+      if (hkScore) {
+        const capLabel = hkScore.isLimit
+          ? `Limit · ${hkScore.cappedFan}F`
+          : (hkScore.rawFan > hkScore.cappedFan
+              ? `${hkScore.cappedFan}F Cap (${hkScore.rawFan}F)`
+              : `${hkScore.cappedFan} Fan`);
+        const myDelta =
+          Array.isArray(hkScore.pointDeltas) && typeof hkScore.pointDeltas[state.mySeat] === 'number'
+            ? hkScore.pointDeltas[state.mySeat]
+            : null;
+        const deltaText =
+          myDelta !== null && myDelta !== 0
+            ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
+            : '';
+        el.winFanPill.textContent = `${capLabel}${deltaText}`;
+        el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
+        el.winFanPill.classList.remove('hidden');
+      } else {
+        el.winFanPill.classList.remove('is-negative');
+        el.winFanPill.classList.add('hidden');
+      }
+    }
+
+    if (winnerSeat !== null) {
+      const relOffset = (winnerSeat - state.mySeat + 4) % 4;
+      const slot = RELATIVE_SLOTS.find((s) => s.offset === relOffset);
+      if (slot && el.zones[slot.key]) {
+        app.winSeatKey = slot.key;
+        el.zones[slot.key].classList.add('is-winner-celebration');
+      }
+    }
+
+    if (!isSelfDraw && discarderSeat !== null && discarderSeat !== winnerSeat) {
+      const dOffset = (discarderSeat - state.mySeat + 4) % 4;
+      const dSlot = RELATIVE_SLOTS.find((s) => s.offset === dOffset);
+      if (dSlot && el.zones[dSlot.key]) {
+        app.discarderSeatKey = dSlot.key;
+        el.zones[dSlot.key].classList.add('is-discarder-flash');
+      }
+    }
+
+    app.winIntroPending = true;
+    el.roundEndModal.classList.add('hidden');
+
+    // Force reflow so back-to-back wins restart CSS keyframes cleanly
+    el.winOverlay.classList.add('hidden');
+    void el.winOverlay.offsetWidth;
+    el.winOverlay.classList.remove('hidden');
+
+    app.winAnimTimer = setTimeout(() => {
+      clearWinAnimation(true);
+    }, 2400);
+  }
+
   function renderRoundEndModal() {
     const state = app.state;
     if (!state || state.phase !== 'ROUND_END' || !state.roundResult) {
+      el.roundEndModal.classList.add('hidden');
+      return;
+    }
+    if (app.winIntroPending) {
       el.roundEndModal.classList.add('hidden');
       return;
     }
@@ -2069,6 +2215,7 @@
         nextState.phase === 'AWAIT_DISCARD' &&
         (prevState.phase === 'LOBBY' || prevState.phase === 'ROUND_END');
       if (startedFreshHand) {
+        clearWinAnimation(false);
         triggerGameStartSequence(nextState, prevState.phase);
       }
 
@@ -2081,6 +2228,9 @@
       if (enteredRoundEnd) {
         clearGameStartSequence();
         clearFlowerDrawAnimation();
+        if (nextState.roundResult.type !== 'draw') {
+          triggerWinAnimation(nextState);
+        }
       }
       if (enteredRoundEnd && audio) {
         if (nextState.roundResult.type === 'draw') {
@@ -2179,6 +2329,7 @@
       clearAllCallouts();
       clearGameStartSequence();
       clearFlowerDrawAnimation();
+      clearWinAnimation(false);
       renderLobby();
     } else {
       renderTable();
@@ -2591,8 +2742,19 @@
     }
   });
 
+  if (el.winOverlay) {
+    el.winOverlay.addEventListener('click', () => {
+      clearWinAnimation(true);
+    });
+  }
+
   // Keyboard shortcuts: Escape closes modals first, then clears picker/selection; Enter discards selected tile
   document.addEventListener('keydown', (ev) => {
+    if (isWinOverlayOpen() && (ev.key === 'Escape' || ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      clearWinAnimation(true);
+      return;
+    }
     if (ev.key === 'Escape' && isSettingsOpen()) {
       ev.preventDefault();
       closeSettings();

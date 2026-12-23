@@ -393,6 +393,40 @@
           </div>
         </div>
       </div>
+
+      <!-- Dramatic winning celebration overlay shown before Round-End summary (click to skip) -->
+      <div id="win-overlay" class="win-overlay hidden" aria-live="assertive" title="Click to skip to summary">
+        <div class="win-backdrop"></div>
+        <div class="win-stage">
+          <div class="win-ring win-ring-1"></div>
+          <div class="win-ring win-ring-2"></div>
+          <div class="win-sparks">
+            <span class="win-spark" style="--angle: 0deg; --dist: 175px; --delay: 40ms;"></span>
+            <span class="win-spark is-emerald" style="--angle: 26deg; --dist: 152px; --delay: 90ms;"></span>
+            <span class="win-spark" style="--angle: 52deg; --dist: 184px; --delay: 55ms;"></span>
+            <span class="win-spark is-crimson" style="--angle: 78deg; --dist: 158px; --delay: 110ms;"></span>
+            <span class="win-spark" style="--angle: 104deg; --dist: 178px; --delay: 70ms;"></span>
+            <span class="win-spark is-emerald" style="--angle: 130deg; --dist: 148px; --delay: 120ms;"></span>
+            <span class="win-spark" style="--angle: 156deg; --dist: 182px; --delay: 60ms;"></span>
+            <span class="win-spark is-crimson" style="--angle: 182deg; --dist: 164px; --delay: 100ms;"></span>
+            <span class="win-spark" style="--angle: 208deg; --dist: 172px; --delay: 80ms;"></span>
+            <span class="win-spark is-emerald" style="--angle: 234deg; --dist: 154px; --delay: 130ms;"></span>
+            <span class="win-spark" style="--angle: 260deg; --dist: 186px; --delay: 50ms;"></span>
+            <span class="win-spark is-crimson" style="--angle: 286deg; --dist: 160px; --delay: 115ms;"></span>
+            <span class="win-spark" style="--angle: 312deg; --dist: 176px; --delay: 75ms;"></span>
+            <span class="win-spark is-emerald" style="--angle: 338deg; --dist: 150px; --delay: 105ms;"></span>
+          </div>
+          <div class="win-card">
+            <div class="win-sheen"></div>
+            <span id="win-glyph" class="win-glyph">胡</span>
+            <div id="win-title" class="win-title">Winning Hand</div>
+            <div id="win-winner" class="win-winner"></div>
+            <div id="win-tile-slot" class="win-tile-slot"></div>
+            <span id="win-fan-pill" class="win-fan-pill hidden"></span>
+            <span class="win-skip-hint">Click to skip</span>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- ================= SETTINGS MODAL ================= -->
