@@ -520,6 +520,46 @@
     });
   }
 
+  function gameStart() {
+    safePlay((audioCtx, t) => {
+      // 1. Brief tile-shuffle cascade on felt (6 staggered ivory resin clacks)
+      const shuffleOffsets = [0.0, 0.055, 0.115, 0.17, 0.235, 0.295];
+      for (let i = 0; i < shuffleOffsets.length; i++) {
+        const at = t + shuffleOffsets[i];
+        const vol = 0.26 + (i % 2) * 0.08 + i * 0.025;
+        const pitch = 0.92 + ((i * 37) % 19) * 0.011;
+        playIvorySelect(audioCtx, at, vol);
+        if (i % 2 === 1) {
+          synthesizeFeltThud(audioCtx, at + 0.004, 0.24, pitch);
+        }
+      }
+
+      // 2. Warm resonant brass/pentatonic start chord (D4 -> A4 -> D5 -> F#5)
+      const chord = [
+        { freq: 293.66, at: 0.22, dur: 0.95, gain: 0.075, wave: 'triangle', filter: 1200 },
+        { freq: 440.0,  at: 0.28, dur: 0.88, gain: 0.07,  wave: 'sine',     filter: 1800 },
+        { freq: 587.33, at: 0.34, dur: 0.86, gain: 0.085, wave: 'triangle', filter: 2200 },
+        { freq: 739.99, at: 0.42, dur: 0.82, gain: 0.06,  wave: 'sine',     filter: 2600 },
+      ];
+      for (const n of chord) {
+        playTone(audioCtx, t + n.at, {
+          wave: n.wave,
+          freqStart: n.freq,
+          duration: n.dur,
+          gain: n.gain,
+          attack: 0.022,
+          filterFreq: n.filter,
+        });
+      }
+
+      // 3. Rhythmic 4-tap dealer deal cadence synced to the tile cascade
+      const dealOffsets = [0.38, 0.49, 0.6, 0.72];
+      for (let i = 0; i < dealOffsets.length; i++) {
+        playIvoryDiscard(audioCtx, t + dealOffsets[i], 0.38 + i * 0.06, 0.94 + i * 0.045);
+      }
+    });
+  }
+
   function isMuted() {
     return muted;
   }
@@ -561,5 +601,6 @@
     callout,
     win,
     drawRound,
+    gameStart,
   });
 })();

@@ -152,6 +152,11 @@
     hkGuideCloseBtn: $('hk-guide-close-btn'),
     hkGuideBody: $('hk-guide-body'),
 
+    gameStartOverlay: $('game-start-overlay'),
+    gsGlyph: $('gs-glyph'),
+    gsTitle: $('gs-title'),
+    gsSubtitle: $('gs-subtitle'),
+
     roundEndModal: $('round-end-modal'),
     roundEndBadge: $('round-end-badge'),
     roundEndTitle: $('round-end-title'),
@@ -200,6 +205,8 @@
     lobbyBusy: false,
     hkGuideData: null,
     hkGuideLoading: false,
+    dealWaveActive: false,
+    gameStartTimer: null,
   };
 
   // Same-origin Socket.IO connection (no hardcoded hostnames/ports)
@@ -1129,6 +1136,62 @@
     el.comboPicker.classList.add('hidden');
   }
 
+  function clearGameStartSequence() {
+    if (app.gameStartTimer) {
+      clearTimeout(app.gameStartTimer);
+      app.gameStartTimer = null;
+    }
+    app.dealWaveActive = false;
+    if (el.tableView) el.tableView.classList.remove('is-game-starting');
+    if (el.gameStartOverlay) el.gameStartOverlay.classList.add('hidden');
+  }
+
+  function triggerGameStartSequence(state, prevPhase) {
+    clearGameStartSequence();
+    if (!state || !el.gameStartOverlay || !el.tableView) return;
+
+    const hkActive = isHkMode(state);
+    const match = state.match || {};
+    const seats = Array.isArray(state.seats) ? state.seats : [];
+    const dealerSeat = typeof match.dealerSeat === 'number'
+      ? match.dealerSeat
+      : (typeof state.dealerSeat === 'number' ? state.dealerSeat : 0);
+    const dealerInfo = seats[dealerSeat];
+    const dealerName = dealerInfo && dealerInfo.name ? dealerInfo.name : `Seat ${dealerSeat + 1}`;
+    const dealerTag = dealerSeat === state.mySeat ? 'You are Dealer' : `Dealer: ${dealerName}`;
+
+    if (hkActive) {
+      const rw = roundWindFullName(match.roundWind);
+      const rn = typeof match.roundNumber === 'number' ? match.roundNumber : 1;
+      const minF = state.config && typeof state.config.minFan === 'number' ? state.config.minFan : 3;
+      const maxF = state.config && typeof state.config.maxFan === 'number' ? state.config.maxFan : 10;
+      if (el.gsGlyph) el.gsGlyph.textContent = match.roundWind === 'S' ? '南' : '東';
+      if (el.gsTitle) el.gsTitle.textContent = `${rw} ${rn}`;
+      if (el.gsSubtitle) el.gsSubtitle.textContent = `${minF}–${maxF}F · 144 Tiles · ${dealerTag}`;
+    } else {
+      if (el.gsGlyph) el.gsGlyph.textContent = '東';
+      if (el.gsTitle) el.gsTitle.textContent = prevPhase === 'ROUND_END' ? 'New Hand' : 'Game Start';
+      if (el.gsSubtitle) el.gsSubtitle.textContent = `136 Tiles · ${dealerTag}`;
+    }
+
+    // Force reflow so consecutive Play Again / New Match restarts CSS keyframes cleanly
+    app.dealWaveActive = true;
+    el.tableView.classList.remove('is-game-starting');
+    el.gameStartOverlay.classList.add('hidden');
+    void el.gameStartOverlay.offsetWidth;
+    el.tableView.classList.add('is-game-starting');
+    el.gameStartOverlay.classList.remove('hidden');
+
+    const audio = getAudio();
+    if (audio && typeof audio.gameStart === 'function') {
+      audio.gameStart();
+    }
+
+    app.gameStartTimer = setTimeout(() => {
+      clearGameStartSequence();
+    }, 1900);
+  }
+
   function renderHand() {
     clearChildren(el.myHand);
     const state = app.state;
@@ -1156,13 +1219,23 @@
 
     const ordered = drawnTile ? [...baseTiles, drawnTile] : baseTiles;
 
-    for (const tile of ordered) {
+    const runDealWave = app.dealWaveActive;
+    app.dealWaveActive = false;
+
+    for (let i = 0; i < ordered.length; i++) {
+      const tile = ordered[i];
       const isSelected = app.selectedTileId === tile.id;
       const isDrawn = drawnTile !== null && tile.id === drawnTile.id;
       const node = renderTileNode(tile, {
         selected: isSelected,
         clickable: !app.superseded,
       });
+
+      if (runDealWave) {
+        const baseDelay = isDrawn ? 280 + i * 32 + 70 : 280 + i * 32;
+        node.style.animationDelay = `${baseDelay}ms`;
+        node.classList.add(isDrawn ? 'is-deal-drawn' : 'is-deal-in');
+      }
 
       node.classList.toggle('is-selected', isSelected);
       if (isDrawn) {
@@ -1822,12 +1895,23 @@
         app.lastCountdownSecond = null;
       }
     } else {
+      // Game start sequence (strictly Lobby -> Play or Round End -> Play Again / New Match)
+      const startedFreshHand =
+        nextState.phase === 'AWAIT_DISCARD' &&
+        (prevState.phase === 'LOBBY' || prevState.phase === 'ROUND_END');
+      if (startedFreshHand) {
+        triggerGameStartSequence(nextState, prevState.phase);
+      }
+
       // Round-end cues (Win / Exhaustive Draw)
       const enteredRoundEnd =
         prevState.phase !== 'ROUND_END' &&
         nextState.phase === 'ROUND_END' &&
         Boolean(nextState.roundResult);
 
+      if (enteredRoundEnd) {
+        clearGameStartSequence();
+      }
       if (enteredRoundEnd && audio) {
         if (nextState.roundResult.type === 'draw') {
           if (typeof audio.drawRound === 'function') audio.drawRound();
@@ -1866,6 +1950,7 @@
 
       // Soft tick when drawing a tile on your turn (normal draw or Kong replacement)
       const isNewSelfDraw =
+        !startedFreshHand &&
         nextState.phase === 'AWAIT_DISCARD' &&
         nextState.activeSeat === nextState.mySeat &&
         nextState.drawnTileId !== null &&
@@ -1890,6 +1975,7 @@
     if (nextState.phase === 'LOBBY') {
       stopCountdownLoop();
       clearAllCallouts();
+      clearGameStartSequence();
       renderLobby();
     } else {
       renderTable();

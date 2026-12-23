@@ -335,6 +335,33 @@
           <div id="my-hand" class="my-hand" role="group" aria-label="Your hand tiles"></div>
         </section>
       </div>
+
+      <!-- Non-blocking game start animation overlay -->
+      <div id="game-start-overlay" class="game-start-overlay hidden" aria-hidden="true">
+        <div class="gs-backdrop"></div>
+        <div class="gs-stage">
+          <div class="gs-ring gs-ring-1"></div>
+          <div class="gs-ring gs-ring-2"></div>
+          <div class="gs-sparks">
+            <span class="gs-spark" style="--angle: 0deg; --dist: 138px; --delay: 80ms;"></span>
+            <span class="gs-spark" style="--angle: 36deg; --dist: 122px; --delay: 110ms;"></span>
+            <span class="gs-spark" style="--angle: 72deg; --dist: 146px; --delay: 95ms;"></span>
+            <span class="gs-spark" style="--angle: 108deg; --dist: 118px; --delay: 130ms;"></span>
+            <span class="gs-spark" style="--angle: 144deg; --dist: 140px; --delay: 100ms;"></span>
+            <span class="gs-spark" style="--angle: 180deg; --dist: 136px; --delay: 85ms;"></span>
+            <span class="gs-spark" style="--angle: 216deg; --dist: 126px; --delay: 120ms;"></span>
+            <span class="gs-spark" style="--angle: 252deg; --dist: 148px; --delay: 105ms;"></span>
+            <span class="gs-spark" style="--angle: 288deg; --dist: 120px; --delay: 135ms;"></span>
+            <span class="gs-spark" style="--angle: 324deg; --dist: 142px; --delay: 90ms;"></span>
+          </div>
+          <div class="gs-medallion">
+            <div class="gs-sheen"></div>
+            <span id="gs-glyph" class="gs-glyph">東</span>
+            <div id="gs-title" class="gs-title">Game Start</div>
+            <div id="gs-subtitle" class="gs-subtitle">136 Tiles</div>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- ================= SETTINGS MODAL ================= -->

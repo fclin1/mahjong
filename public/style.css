@@ -929,6 +929,7 @@ body {
    ========================================================================== */
 
 .table-view {
+  position: relative;
   height: 100vh;
   height: 100dvh;
   width: 100%;
@@ -1955,6 +1956,272 @@ body {
   height: 3px;
   border-radius: 999px;
   background: var(--brass);
+}
+
+/* ==========================================================================
+   Game Start Sequence (Overlay Medallion + Sparks + Deal-In Tile Wave)
+   ========================================================================== */
+
+.game-start-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.gs-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(10, 36, 26, 0.45) 0%,
+    rgba(5, 16, 12, 0.72) 100%
+  );
+  animation: gs-backdrop-fade 1850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.gs-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 320px;
+  height: 320px;
+}
+
+.gs-ring {
+  position: absolute;
+  width: 196px;
+  height: 196px;
+  border-radius: 50%;
+  border: 2px solid var(--brass-bright);
+  opacity: 0;
+  box-shadow: 0 0 24px var(--brass-glow), inset 0 0 18px rgba(242, 217, 153, 0.25);
+  animation: gs-ring-expand 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.gs-ring-2 {
+  border-color: var(--jade);
+  box-shadow: 0 0 22px var(--jade-glow);
+  animation-delay: 140ms;
+  animation-duration: 1200ms;
+}
+
+.gs-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gs-spark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  margin-top: -3.5px;
+  border-radius: 1.5px;
+  background: linear-gradient(135deg, #fff5d6 0%, var(--brass-bright) 60%, var(--brass) 100%);
+  box-shadow: 0 0 10px var(--brass-glow);
+  opacity: 0;
+  animation: gs-spark-burst 920ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 80ms) forwards;
+}
+
+.gs-medallion {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 244px;
+  padding: 20px 28px;
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(circle at 50% 18%, rgba(44, 118, 86, 0.96) 0%, rgba(12, 38, 28, 0.97) 75%);
+  border: 2px solid var(--brass-bright);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.62),
+    0 0 36px rgba(223, 192, 122, 0.34),
+    inset 0 1px 0 rgba(255, 248, 224, 0.38);
+  text-align: center;
+  animation: gs-medallion-pop 1850ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.gs-sheen {
+  position: absolute;
+  top: -40%;
+  left: -70%;
+  width: 55%;
+  height: 180%;
+  transform: rotate(24deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 250, 232, 0) 0%,
+    rgba(255, 250, 232, 0.34) 50%,
+    rgba(255, 250, 232, 0) 100%
+  );
+  animation: gs-sheen-sweep 880ms ease-out 220ms forwards;
+}
+
+.gs-glyph {
+  position: relative;
+  z-index: 1;
+  font-size: 3.15rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--brass-bright);
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.5), 0 0 24px rgba(242, 217, 153, 0.45);
+}
+
+.gs-title {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ivory);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.gs-subtitle {
+  position: relative;
+  z-index: 1;
+  font-size: 0.86rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+/* Deal-in cascade on the actual tabletop */
+.table-view.is-game-starting .center-hub {
+  animation: gs-hub-settle 620ms cubic-bezier(0.2, 0.9, 0.25, 1) 120ms backwards;
+}
+
+.table-view.is-game-starting .opponent-backs {
+  animation: gs-backs-in 520ms ease-out 220ms backwards;
+}
+
+.my-hand .mj-tile.is-deal-in {
+  animation: gs-deal-tile 320ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+
+.my-hand .mj-tile.is-deal-drawn {
+  animation: gs-deal-drawn 400ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+
+@keyframes gs-backdrop-fade {
+  0% { opacity: 0; }
+  14% { opacity: 1; }
+  66% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+@keyframes gs-medallion-pop {
+  0% { opacity: 0; transform: scale(0.72) translateY(10px); }
+  18% { opacity: 1; transform: scale(1.04) translateY(-2px); }
+  28% { opacity: 1; transform: scale(1) translateY(0); }
+  72% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(1.06) translateY(-10px); }
+}
+
+@keyframes gs-sheen-sweep {
+  0% { transform: translateX(0) rotate(24deg); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateX(360%) rotate(24deg); opacity: 0; }
+}
+
+@keyframes gs-ring-expand {
+  0% { opacity: 0.85; transform: scale(0.65); }
+  100% { opacity: 0; transform: scale(2.05); }
+}
+
+@keyframes gs-spark-burst {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--angle, 0deg)) translateX(26px) rotate(45deg) scale(0.5);
+  }
+  20% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--angle, 0deg)) translateX(var(--dist, 132px)) rotate(225deg) scale(0.15);
+  }
+}
+
+@keyframes gs-hub-settle {
+  0% { opacity: 0.35; transform: scale(0.94); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes gs-backs-in {
+  0% { opacity: 0; transform: translateY(-6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes gs-deal-tile {
+  0% { opacity: 0; transform: translateY(22px) scale(0.9); }
+  70% { opacity: 1; transform: translateY(-4px) scale(1.02); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes gs-deal-drawn {
+  0% { opacity: 0; transform: translateY(24px) scale(0.88); filter: brightness(1.18); }
+  65% { opacity: 1; transform: translateY(-6px) scale(1.04); filter: brightness(1.12); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: brightness(1); }
+}
+
+@media (max-width: 768px) {
+  .gs-stage {
+    width: 260px;
+    height: 260px;
+  }
+
+  .gs-medallion {
+    min-width: 210px;
+    padding: 16px 22px;
+  }
+
+  .gs-glyph {
+    font-size: 2.55rem;
+  }
+
+  .gs-title {
+    font-size: 1.32rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-ring,
+  .gs-sparks,
+  .gs-sheen,
+  .table-view.is-game-starting .center-hub,
+  .table-view.is-game-starting .opponent-backs,
+  .my-hand .mj-tile.is-deal-in,
+  .my-hand .mj-tile.is-deal-drawn {
+    animation: none !important;
+  }
+
+  .gs-ring,
+  .gs-sparks,
+  .gs-sheen {
+    display: none;
+  }
+
+  .gs-backdrop {
+    animation: gs-backdrop-fade 900ms ease forwards;
+  }
+
+  .gs-medallion {
+    animation: gs-backdrop-fade 900ms ease forwards;
+  }
 }
 
 /* ==========================================================================
