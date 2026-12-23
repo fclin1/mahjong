@@ -1031,11 +1031,11 @@
     if (opts.clickable) el.classList.add('clickable');
   }
 
-  let visualStyle = 'photo';
+  let visualStyle = 'classic';
   let hasPreloaded = false;
 
   function normalizeStyle(style) {
-    return style === 'classic' ? 'classic' : 'photo';
+    return style === 'minimal' ? 'minimal' : 'classic';
   }
 
   function preloadWebpAssets() {
@@ -1055,7 +1055,7 @@
 
   function setVisualStyle(style) {
     visualStyle = normalizeStyle(style);
-    if (visualStyle === 'photo') {
+    if (visualStyle === 'classic') {
       preloadWebpAssets();
     }
     return visualStyle;
@@ -1098,7 +1098,7 @@
     el.title = label;
     el.setAttribute('aria-label', label);
 
-    if (visualStyle === 'classic') {
+    if (visualStyle === 'minimal') {
       el.appendChild(buildTileFaceSvg(index, label));
       return el;
     }
@@ -1123,7 +1123,7 @@
     applyTileClasses(el, opts, 'mj-tile-back');
     el.setAttribute('aria-label', 'Face-down tile');
 
-    if (visualStyle === 'classic') {
+    if (visualStyle === 'minimal') {
       const svg = createBaseSvg();
       drawTileBackArt(svg);
       el.appendChild(svg);
@@ -1147,17 +1147,17 @@
     return el;
   }
 
-  // Warm the browser cache in the background when Photo style is active
+  // Warm the browser cache in the background when Classic style is active
   if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
     const rootStyle =
       document.documentElement && document.documentElement.dataset
         ? document.documentElement.dataset.visualStyle
         : null;
-    if (rootStyle === 'classic') {
-      visualStyle = 'classic';
+    if (rootStyle === 'minimal') {
+      visualStyle = 'minimal';
     }
     const maybePreload = () => {
-      if (visualStyle === 'photo') preloadWebpAssets();
+      if (visualStyle === 'classic') preloadWebpAssets();
     };
     if (document.readyState === 'complete') {
       setTimeout(maybePreload, 120);

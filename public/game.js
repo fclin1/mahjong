@@ -145,8 +145,8 @@
     settingsModal: $('settings-modal'),
     settingsCloseBtn: $('settings-close-btn'),
     settingsSoundToggle: $('settings-sound-toggle'),
-    stylePhotoBtn: $('style-photo-btn'),
     styleClassicBtn: $('style-classic-btn'),
+    styleMinimalBtn: $('style-minimal-btn'),
     settingsFanTrackerToggle: $('settings-fan-tracker-toggle'),
 
     hkFanTracker: $('hk-fan-tracker'),
@@ -411,9 +411,9 @@
   function loadVisualStyle() {
     try {
       const saved = window.localStorage.getItem(VISUAL_STYLE_KEY);
-      return saved === 'classic' ? 'classic' : 'photo';
+      return saved === 'minimal' ? 'minimal' : 'classic';
     } catch {
-      return 'photo';
+      return 'classic';
     }
   }
 
@@ -426,20 +426,20 @@
   }
 
   function applyVisualStyle(style, rerender = false) {
-    const next = style === 'classic' ? 'classic' : 'photo';
+    const next = style === 'minimal' ? 'minimal' : 'classic';
     document.documentElement.dataset.visualStyle = next;
     if (window.MahjongTiles && typeof window.MahjongTiles.setVisualStyle === 'function') {
       window.MahjongTiles.setVisualStyle(next);
-    }
-    if (el.stylePhotoBtn) {
-      const isPhoto = next === 'photo';
-      el.stylePhotoBtn.classList.toggle('is-active', isPhoto);
-      el.stylePhotoBtn.setAttribute('aria-checked', isPhoto ? 'true' : 'false');
     }
     if (el.styleClassicBtn) {
       const isClassic = next === 'classic';
       el.styleClassicBtn.classList.toggle('is-active', isClassic);
       el.styleClassicBtn.setAttribute('aria-checked', isClassic ? 'true' : 'false');
+    }
+    if (el.styleMinimalBtn) {
+      const isMinimal = next === 'minimal';
+      el.styleMinimalBtn.classList.toggle('is-active', isMinimal);
+      el.styleMinimalBtn.setAttribute('aria-checked', isMinimal ? 'true' : 'false');
     }
     if (rerender && app.state && app.state.phase !== 'LOBBY') {
       renderTable();
@@ -447,7 +447,7 @@
   }
 
   function handleVisualStyleChange(style) {
-    const next = style === 'classic' ? 'classic' : 'photo';
+    const next = style === 'minimal' ? 'minimal' : 'classic';
     saveVisualStyle(next);
     applyVisualStyle(next, true);
   }
@@ -544,7 +544,7 @@
     if (!el.settingsModal) return;
     updateSoundButtons();
     updateFanTrackerToggleUI();
-    applyVisualStyle(document.documentElement.dataset.visualStyle || 'photo', false);
+    applyVisualStyle(document.documentElement.dataset.visualStyle || 'classic', false);
     el.settingsModal.classList.remove('hidden');
   }
 
@@ -2534,11 +2534,11 @@
     });
   }
   if (el.settingsSoundToggle) el.settingsSoundToggle.addEventListener('click', handleSoundToggle);
-  if (el.stylePhotoBtn) {
-    el.stylePhotoBtn.addEventListener('click', () => handleVisualStyleChange('photo'));
-  }
   if (el.styleClassicBtn) {
     el.styleClassicBtn.addEventListener('click', () => handleVisualStyleChange('classic'));
+  }
+  if (el.styleMinimalBtn) {
+    el.styleMinimalBtn.addEventListener('click', () => handleVisualStyleChange('minimal'));
   }
   if (el.settingsFanTrackerToggle) {
     el.settingsFanTrackerToggle.addEventListener('click', handleFanTrackerToggle);
