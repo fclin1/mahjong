@@ -157,6 +157,12 @@
     gsTitle: $('gs-title'),
     gsSubtitle: $('gs-subtitle'),
 
+    flowerDrawOverlay: $('flower-draw-overlay'),
+    fdStage: document.querySelector('.fd-stage'),
+    fdBadge: $('fd-badge'),
+    fdTiles: $('fd-tiles'),
+    fdSub: $('fd-sub'),
+
     roundEndModal: $('round-end-modal'),
     roundEndBadge: $('round-end-badge'),
     roundEndTitle: $('round-end-title'),
@@ -207,6 +213,9 @@
     hkGuideLoading: false,
     dealWaveActive: false,
     gameStartTimer: null,
+    pendingNewFlowerIds: new Set(),
+    pendingBonusRedraw: false,
+    flowerDrawTimer: null,
   };
 
   // Same-origin Socket.IO connection (no hardcoded hostnames/ports)
@@ -895,7 +904,11 @@
         const seatFlowers = hkActive && seatInfo && Array.isArray(seatInfo.flowers) ? seatInfo.flowers : [];
         flowersWrap.classList.toggle('hidden', seatFlowers.length === 0);
         for (const flowerTile of seatFlowers) {
-          flowersWrap.appendChild(renderTileNode(flowerTile, { mini: true }));
+          const fNode = renderTileNode(flowerTile, { mini: true });
+          if (app.pendingNewFlowerIds.has(flowerTile.id)) {
+            fNode.classList.add('is-flower-new');
+          }
+          flowersWrap.appendChild(fNode);
         }
       }
 
@@ -978,6 +991,7 @@
     renderActionBar();
     renderComboPicker();
     renderHand();
+    app.pendingNewFlowerIds.clear();
     applyMatchHighlights();
     syncClaimCountdown();
     renderRoundEndModal();
@@ -1192,6 +1206,64 @@
     }, 1900);
   }
 
+  function clearFlowerDrawAnimation() {
+    if (app.flowerDrawTimer) {
+      clearTimeout(app.flowerDrawTimer);
+      app.flowerDrawTimer = null;
+    }
+    app.pendingBonusRedraw = false;
+    if (el.flowerDrawOverlay) el.flowerDrawOverlay.classList.add('hidden');
+  }
+
+  function triggerFlowerDrawAnimation(newFlowers) {
+    clearFlowerDrawAnimation();
+    if (!Array.isArray(newFlowers) || newFlowers.length === 0) return;
+    if (!el.flowerDrawOverlay || !el.fdTiles) return;
+
+    const hasFlower = newFlowers.some((t) => t.suit === 'flower');
+    const hasSeason = newFlowers.some((t) => t.suit === 'season');
+    const isMixed = hasFlower && hasSeason;
+    const isSeasonOnly = hasSeason && !hasFlower;
+
+    if (el.fdStage) {
+      el.fdStage.classList.toggle('is-season', isSeasonOnly);
+      el.fdStage.classList.toggle('is-mixed', isMixed);
+    }
+
+    if (el.fdBadge) {
+      const base = isMixed ? 'Bonus Tiles' : (isSeasonOnly ? 'Season' : 'Flower');
+      el.fdBadge.textContent = newFlowers.length > 1 ? `${base} ×${newFlowers.length}` : base;
+    }
+
+    if (el.fdSub) {
+      el.fdSub.textContent = newFlowers.length > 1
+        ? `Drawing ${newFlowers.length} replacements…`
+        : 'Drawing replacement…';
+    }
+
+    clearChildren(el.fdTiles);
+    for (let i = 0; i < newFlowers.length; i++) {
+      const tileNode = renderTileNode(newFlowers[i], {});
+      tileNode.style.animationDelay = `${i * 120}ms`;
+      el.fdTiles.appendChild(tileNode);
+    }
+
+    // Force reflow so consecutive bonus draws restart keyframes cleanly
+    el.flowerDrawOverlay.classList.add('hidden');
+    void el.flowerDrawOverlay.offsetWidth;
+    el.flowerDrawOverlay.classList.remove('hidden');
+
+    const audio = getAudio();
+    if (audio && typeof audio.bonusDraw === 'function') {
+      audio.bonusDraw(newFlowers.length);
+    }
+
+    const duration = newFlowers.length > 1 ? 1850 : 1550;
+    app.flowerDrawTimer = setTimeout(() => {
+      clearFlowerDrawAnimation();
+    }, duration);
+  }
+
   function renderHand() {
     clearChildren(el.myHand);
     const state = app.state;
@@ -1220,7 +1292,9 @@
     const ordered = drawnTile ? [...baseTiles, drawnTile] : baseTiles;
 
     const runDealWave = app.dealWaveActive;
+    const runBonusRedraw = app.pendingBonusRedraw;
     app.dealWaveActive = false;
+    app.pendingBonusRedraw = false;
 
     for (let i = 0; i < ordered.length; i++) {
       const tile = ordered[i];
@@ -1235,6 +1309,8 @@
         const baseDelay = isDrawn ? 280 + i * 32 + 70 : 280 + i * 32;
         node.style.animationDelay = `${baseDelay}ms`;
         node.classList.add(isDrawn ? 'is-deal-drawn' : 'is-deal-in');
+      } else if (runBonusRedraw && isDrawn) {
+        node.classList.add('is-bonus-redraw');
       }
 
       node.classList.toggle('is-selected', isSelected);
@@ -1911,6 +1987,7 @@
 
       if (enteredRoundEnd) {
         clearGameStartSequence();
+        clearFlowerDrawAnimation();
       }
       if (enteredRoundEnd && audio) {
         if (nextState.roundResult.type === 'draw') {
@@ -1948,9 +2025,41 @@
       }
       app.lastDiscardTileId = nextDiscardTileId;
 
+      // Detect newly drawn Flower / Season bonus tiles (HK mode)
+      let drewBonusForMe = false;
+      if (isHkMode(nextState) && Array.isArray(nextState.seats)) {
+        const myNewFlowers = [];
+        for (let s = 0; s < 4; s++) {
+          const prevSeat = prevState && Array.isArray(prevState.seats) ? prevState.seats[s] : null;
+          const prevIds = new Set(
+            !startedFreshHand && prevSeat && Array.isArray(prevSeat.flowers)
+              ? prevSeat.flowers.map((t) => t.id)
+              : []
+          );
+          const nextFlowers =
+            nextState.seats[s] && Array.isArray(nextState.seats[s].flowers)
+              ? nextState.seats[s].flowers
+              : [];
+          for (const ft of nextFlowers) {
+            if (!prevIds.has(ft.id)) {
+              app.pendingNewFlowerIds.add(ft.id);
+              if (s === nextState.mySeat && !startedFreshHand) {
+                myNewFlowers.push(ft);
+              }
+            }
+          }
+        }
+        if (myNewFlowers.length > 0 && nextState.phase !== 'ROUND_END') {
+          drewBonusForMe = true;
+          triggerFlowerDrawAnimation(myNewFlowers);
+          app.pendingBonusRedraw = true;
+        }
+      }
+
       // Soft tick when drawing a tile on your turn (normal draw or Kong replacement)
       const isNewSelfDraw =
         !startedFreshHand &&
+        !drewBonusForMe &&
         nextState.phase === 'AWAIT_DISCARD' &&
         nextState.activeSeat === nextState.mySeat &&
         nextState.drawnTileId !== null &&
@@ -1976,6 +2085,7 @@
       stopCountdownLoop();
       clearAllCallouts();
       clearGameStartSequence();
+      clearFlowerDrawAnimation();
       renderLobby();
     } else {
       renderTable();

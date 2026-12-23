@@ -560,6 +560,38 @@
     });
   }
 
+  function bonusDraw(count = 1) {
+    safePlay((audioCtx, t) => {
+      const n = Math.min(4, Math.max(1, Number(count) || 1));
+      // Light ivory clack per bonus tile set aside + sparkling botanical rising chime
+      const notes = [880.0, 1174.66, 1318.51, 1567.98]; // A5 -> D6 -> E6 -> G6
+      for (let i = 0; i < n; i++) {
+        const at = t + i * 0.14;
+        playIvorySelect(audioCtx, at, 0.72);
+        playTone(audioCtx, at + 0.01, {
+          wave: 'sine',
+          freqStart: notes[i],
+          duration: 0.34,
+          gain: 0.085,
+          attack: 0.006,
+          filterFreq: 3200,
+        });
+      }
+      // Gentle higher sparkle confirming replacement draw
+      const sparkAt = t + n * 0.14 + 0.06;
+      playTone(audioCtx, sparkAt, {
+        wave: 'triangle',
+        freqStart: 1318.51,
+        duration: 0.32,
+        gain: 0.06,
+        attack: 0.008,
+        filterFreq: 2800,
+      });
+      // Soft replacement-tile tap synced to the redraw pulse
+      playIvorySelect(audioCtx, t + 0.42, 0.56);
+    });
+  }
+
   function isMuted() {
     return muted;
   }
@@ -602,5 +634,6 @@
     win,
     drawRound,
     gameStart,
+    bonusDraw,
   });
 })();

@@ -362,6 +362,28 @@
           </div>
         </div>
       </div>
+
+      <!-- Non-blocking Flower / Season bonus draw & redraw overlay -->
+      <div id="flower-draw-overlay" class="flower-draw-overlay hidden" aria-hidden="true">
+        <div class="fd-stage">
+          <div id="fd-ring" class="fd-ring"></div>
+          <div class="fd-sparks">
+            <span class="fd-spark" style="--angle: 15deg; --dist: 108px; --delay: 40ms;"></span>
+            <span class="fd-spark" style="--angle: 60deg; --dist: 96px; --delay: 90ms;"></span>
+            <span class="fd-spark" style="--angle: 105deg; --dist: 112px; --delay: 65ms;"></span>
+            <span class="fd-spark" style="--angle: 150deg; --dist: 98px; --delay: 110ms;"></span>
+            <span class="fd-spark" style="--angle: 195deg; --dist: 110px; --delay: 55ms;"></span>
+            <span class="fd-spark" style="--angle: 240deg; --dist: 96px; --delay: 100ms;"></span>
+            <span class="fd-spark" style="--angle: 285deg; --dist: 114px; --delay: 75ms;"></span>
+            <span class="fd-spark" style="--angle: 330deg; --dist: 100px; --delay: 120ms;"></span>
+          </div>
+          <div id="fd-card" class="fd-card">
+            <span id="fd-badge" class="fd-badge">Flower</span>
+            <div id="fd-tiles" class="fd-tiles"></div>
+            <span id="fd-sub" class="fd-sub">Drawing replacement…</span>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- ================= SETTINGS MODAL ================= -->
