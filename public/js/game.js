@@ -1774,7 +1774,7 @@
     app.winIntroPending = false;
     if (el.winOverlay) {
       el.winOverlay.classList.add('hidden');
-      el.winOverlay.classList.remove('is-other', 'is-discarder');
+      el.winOverlay.classList.remove('is-other', 'is-loser');
     }
     if (showSummary) {
       renderRoundEndModal();
@@ -1783,121 +1783,167 @@
 
   function triggerWinAnimation(state) {
     clearWinAnimation(false);
-    if (!state || !state.roundResult || state.roundResult.type === 'draw') return;
+    if (!state || !state.roundResult) return;
     if (!el.winOverlay || !el.winTileSlot) return;
 
     const result = state.roundResult;
+    const isDraw = result.type === 'draw';
     const isSelfDraw = result.type === 'self_draw';
     const hkActive = isHkMode(state);
     const fuzhouActive = isFuzhouMode(state);
     const hkScore = hkActive && result.hkScore ? result.hkScore : null;
     const fzScore = fuzhouActive && result.fuzhouScore ? result.fuzhouScore : null;
+    const scoreObj = hkScore || fzScore;
+    const myDelta =
+      scoreObj &&
+      Array.isArray(scoreObj.pointDeltas) &&
+      typeof scoreObj.pointDeltas[state.mySeat] === 'number'
+        ? scoreObj.pointDeltas[state.mySeat]
+        : null;
+
     const seats = Array.isArray(state.seats) ? state.seats : [];
     const winnerSeat = typeof result.winnerSeat === 'number' ? result.winnerSeat : null;
     const discarderSeat = typeof result.discarderSeat === 'number' ? result.discarderSeat : null;
     const winnerInfo = winnerSeat !== null ? seats[winnerSeat] : null;
-    const winnerName = winnerInfo && winnerInfo.name ? winnerInfo.name : `Seat ${winnerSeat !== null ? winnerSeat + 1 : '?'}`;
-    const isMe = winnerSeat !== null && winnerSeat === state.mySeat;
-    const isDiscarder = !isSelfDraw && discarderSeat !== null && discarderSeat === state.mySeat;
+    const winnerName =
+      winnerInfo && winnerInfo.name
+        ? winnerInfo.name
+        : `Seat ${winnerSeat !== null ? winnerSeat + 1 : '?'}`;
+    const isMe = !isDraw && winnerSeat !== null && winnerSeat === state.mySeat;
+    const isDiscarder =
+      !isDraw && !isSelfDraw && discarderSeat !== null && discarderSeat === state.mySeat;
 
-    el.winOverlay.classList.toggle('is-other', !isMe && !isDiscarder);
-    el.winOverlay.classList.toggle('is-discarder', isDiscarder);
-
-    if (el.winGlyph) {
-      if (isDiscarder) {
-        el.winGlyph.textContent = hkActive ? '出衝' : (fuzhouActive ? '放胡' : '胡');
-      } else if (fzScore && fzScore.winZh) {
-        el.winGlyph.textContent = fzScore.winZh;
-      } else {
-        el.winGlyph.textContent = isSelfDraw ? '自摸' : (hkActive ? '食糊' : '胡');
-      }
-    }
-    if (el.winTitle) {
-      if (isDiscarder) {
-        el.winTitle.textContent = 'Dealt In';
-      } else if (fzScore && fzScore.winName) {
-        el.winTitle.textContent = fzScore.winName;
-      } else {
-        el.winTitle.textContent = isSelfDraw ? 'Self-Draw Win' : 'Winning Hand';
-      }
-    }
-    if (el.winWinner) {
-      if (isMe) {
-        el.winWinner.textContent = 'You Win!';
-      } else if (isDiscarder) {
-        el.winWinner.textContent = `${winnerName} won off your discard`;
-      } else {
-        el.winWinner.textContent = `${winnerName} Wins!`;
-      }
+    // Unified outcome theme: winner = gold (default), loser = red (is-loser), neutral = silver (is-other)
+    let isWinnerTheme = false;
+    let isLoserTheme = false;
+    if (isDraw) {
+      isWinnerTheme = false;
+      isLoserTheme = false;
+    } else if (myDelta !== null) {
+      isWinnerTheme = myDelta > 0;
+      isLoserTheme = myDelta < 0;
+    } else {
+      // Barebones (no points): follow the same winner / loser / neutral roles
+      isWinnerTheme = isMe;
+      isLoserTheme = !isMe && (isDiscarder || isSelfDraw);
     }
 
-    clearChildren(el.winTileSlot);
-    if (result.winningTile) {
-      const wtNode = renderTileNode(result.winningTile, { winning: true });
-      if (fuzhouActive && getFuzhouJinIndex(state) >= 0 && result.winningTile.index === getFuzhouJinIndex(state)) {
-        wtNode.classList.add('is-jin');
-      }
-      el.winTileSlot.appendChild(wtNode);
-    }
+    el.winOverlay.classList.toggle('is-loser', isLoserTheme);
+    el.winOverlay.classList.toggle('is-other', !isWinnerTheme && !isLoserTheme);
 
-    if (el.winFanPill) {
-      if (hkScore) {
-        const capLabel = hkScore.isLimit
-          ? `Limit · ${hkScore.cappedFan}F`
-          : (hkScore.rawFan > hkScore.cappedFan
-              ? `${hkScore.cappedFan}F Cap (${hkScore.rawFan}F)`
-              : `${hkScore.cappedFan} Fan`);
-        const myDelta =
-          Array.isArray(hkScore.pointDeltas) && typeof hkScore.pointDeltas[state.mySeat] === 'number'
-            ? hkScore.pointDeltas[state.mySeat]
-            : null;
-        const deltaText =
-          myDelta !== null && myDelta !== 0
-            ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
-            : '';
-        el.winFanPill.textContent = `${capLabel}${deltaText}`;
-        el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
-        el.winFanPill.classList.remove('hidden');
-      } else if (fzScore) {
-        const myDelta =
-          Array.isArray(fzScore.pointDeltas) && typeof fzScore.pointDeltas[state.mySeat] === 'number'
-            ? fzScore.pointDeltas[state.mySeat]
-            : null;
-        const deltaText =
-          myDelta !== null && myDelta !== 0
-            ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
-            : '';
-        el.winFanPill.textContent = `${fzScore.baseSum} × ${fzScore.multiplier}${deltaText}`;
-        el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
-        el.winFanPill.classList.remove('hidden');
-      } else {
+    if (isDraw) {
+      if (el.winGlyph) el.winGlyph.textContent = '流局';
+      if (el.winTitle) el.winTitle.textContent = 'Exhaustive Draw';
+      if (el.winWinner) {
+        el.winWinner.textContent = hkActive
+          ? 'No winner — 0 pts'
+          : fuzhouActive
+            ? 'Dealer retains seat · 0 pts'
+            : 'Wall empty';
+      }
+      clearChildren(el.winTileSlot);
+      if (el.winFanPill) {
         el.winFanPill.classList.remove('is-negative');
         el.winFanPill.classList.add('hidden');
       }
-    }
-
-    if (winnerSeat !== null) {
-      const relOffset = (winnerSeat - state.mySeat + 4) % 4;
-      const slot = RELATIVE_SLOTS.find((s) => s.offset === relOffset);
-      if (slot && el.zones[slot.key]) {
-        app.winSeatKey = slot.key;
-        el.zones[slot.key].classList.add('is-winner-celebration');
+    } else {
+      if (el.winGlyph) {
+        if (isDiscarder) {
+          el.winGlyph.textContent = hkActive ? '出衝' : fuzhouActive ? '放胡' : '胡';
+        } else if (fzScore && fzScore.winZh) {
+          el.winGlyph.textContent = fzScore.winZh;
+        } else {
+          el.winGlyph.textContent = isSelfDraw ? '自摸' : hkActive ? '食糊' : '胡';
+        }
       }
-    }
+      if (el.winTitle) {
+        if (isDiscarder) {
+          el.winTitle.textContent = 'Dealt In';
+        } else if (fzScore && fzScore.winName) {
+          el.winTitle.textContent = fzScore.winName;
+        } else {
+          el.winTitle.textContent = isSelfDraw ? 'Self-Draw Win' : 'Winning Hand';
+        }
+      }
+      if (el.winWinner) {
+        if (isMe) {
+          el.winWinner.textContent = 'You Win!';
+        } else if (isDiscarder) {
+          el.winWinner.textContent = `${winnerName} won off your discard`;
+        } else if (isSelfDraw) {
+          el.winWinner.textContent =
+            fzScore && fzScore.winName
+              ? `${winnerName} won (${fzScore.winName})`
+              : `${winnerName} won by self-draw`;
+        } else {
+          el.winWinner.textContent = `${winnerName} Wins!`;
+        }
+      }
 
-    if (!isSelfDraw && discarderSeat !== null && discarderSeat !== winnerSeat) {
-      const dOffset = (discarderSeat - state.mySeat + 4) % 4;
-      const dSlot = RELATIVE_SLOTS.find((s) => s.offset === dOffset);
-      if (dSlot && el.zones[dSlot.key]) {
-        app.discarderSeatKey = dSlot.key;
-        el.zones[dSlot.key].classList.add('is-discarder-flash');
+      clearChildren(el.winTileSlot);
+      if (result.winningTile) {
+        const wtNode = renderTileNode(result.winningTile, { winning: true });
+        if (
+          fuzhouActive &&
+          getFuzhouJinIndex(state) >= 0 &&
+          result.winningTile.index === getFuzhouJinIndex(state)
+        ) {
+          wtNode.classList.add('is-jin');
+        }
+        el.winTileSlot.appendChild(wtNode);
+      }
+
+      if (el.winFanPill) {
+        if (hkScore) {
+          const capLabel = hkScore.isLimit
+            ? `Limit · ${hkScore.cappedFan}F`
+            : hkScore.rawFan > hkScore.cappedFan
+              ? `${hkScore.cappedFan}F Cap (${hkScore.rawFan}F)`
+              : `${hkScore.cappedFan} Fan`;
+          const deltaText =
+            myDelta !== null && myDelta !== 0
+              ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
+              : '';
+          el.winFanPill.textContent = `${capLabel}${deltaText}`;
+          el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
+          el.winFanPill.classList.remove('hidden');
+        } else if (fzScore) {
+          const deltaText =
+            myDelta !== null && myDelta !== 0
+              ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
+              : '';
+          el.winFanPill.textContent = `${fzScore.baseSum} × ${fzScore.multiplier}${deltaText}`;
+          el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
+          el.winFanPill.classList.remove('hidden');
+        } else {
+          el.winFanPill.classList.remove('is-negative');
+          el.winFanPill.classList.add('hidden');
+        }
+      }
+
+      if (winnerSeat !== null) {
+        const relOffset = (winnerSeat - state.mySeat + 4) % 4;
+        const slot = RELATIVE_SLOTS.find((s) => s.offset === relOffset);
+        if (slot && el.zones[slot.key]) {
+          app.winSeatKey = slot.key;
+          el.zones[slot.key].classList.add('is-winner-celebration');
+        }
+      }
+
+      if (!isSelfDraw && discarderSeat !== null && discarderSeat !== winnerSeat) {
+        const dOffset = (discarderSeat - state.mySeat + 4) % 4;
+        const dSlot = RELATIVE_SLOTS.find((s) => s.offset === dOffset);
+        if (dSlot && el.zones[dSlot.key]) {
+          app.discarderSeatKey = dSlot.key;
+          el.zones[dSlot.key].classList.add('is-discarder-flash');
+        }
       }
     }
 
     app.winIntroPending = true;
     el.roundEndModal.classList.add('hidden');
 
-    // Force reflow so back-to-back wins restart CSS keyframes cleanly
+    // Force reflow so back-to-back outcomes restart CSS keyframes cleanly
     el.winOverlay.classList.add('hidden');
     void el.winOverlay.offsetWidth;
     el.winOverlay.classList.remove('hidden');
@@ -2606,9 +2652,7 @@
       if (enteredRoundEnd) {
         clearGameStartSequence();
         clearFlowerDrawAnimation();
-        if (nextState.roundResult.type !== 'draw') {
-          triggerWinAnimation(nextState);
-        }
+        triggerWinAnimation(nextState);
       }
       if (enteredRoundEnd && audio) {
         if (nextState.roundResult.type === 'draw') {
