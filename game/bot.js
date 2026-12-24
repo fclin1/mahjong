@@ -1,8 +1,19 @@
 'use strict';
 
-const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile } = require('./tiles');
+const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile, isFuzhouBonusTile } = require('./tiles');
 
 const WIND_MAP = Object.freeze({ E: 0, S: 1, W: 2, N: 3 });
+
+function isFuzhouCtx(ctx) {
+  return Boolean(ctx && ctx.variant === 'fuzhou');
+}
+
+function fuzhouJinIndex(ctx) {
+  if (!isFuzhouCtx(ctx)) return -1;
+  return Number.isInteger(ctx.jinIndex) && ctx.jinIndex >= 0 && ctx.jinIndex <= 26
+    ? ctx.jinIndex
+    : -1;
+}
 
 function parseWindIdx(wind) {
   if (Number.isInteger(wind) && wind >= 0 && wind <= 3) return wind;
@@ -146,8 +157,18 @@ function bestSuitScore(counts, base, visibleCounts, origCounts, memo) {
 function scoreHandCounts(counts, openMeldsCount, visibleCounts, ctx) {
   const work = counts.slice();
   const visible = visibleCounts || EMPTY_VISIBLE;
+  const jinIdx = fuzhouJinIndex(ctx);
+  let jinCount = 0;
+  if (jinIdx >= 0) {
+    jinCount = work[jinIdx] || 0;
+    work[jinIdx] = 0;
+  }
   let score = openMeldsCount * OPEN_MELD_SCORE;
   let pairs = 0;
+
+  if (jinCount > 0) {
+    score += jinCount * 350 + (jinCount >= 2 ? 200 : 0);
+  }
 
   for (const base of [0, 9, 18]) {
     const res = bestSuitScore(work, base, visible, counts, new Map());
@@ -188,13 +209,24 @@ function discardTieBreak(index) {
 }
 
 function bestPostClaimScore(countsAfterClaim, openMeldsCount, visibleCounts, ctx) {
+  const jinIdx = fuzhouJinIndex(ctx);
   let best = -Infinity;
   for (let idx = 0; idx < KIND_COUNT; idx++) {
     if (countsAfterClaim[idx] <= 0) continue;
+    if (idx === jinIdx) continue;
     countsAfterClaim[idx] -= 1;
     const s = scoreHandCounts(countsAfterClaim, openMeldsCount, visibleCounts, ctx);
     countsAfterClaim[idx] += 1;
     if (s > best) best = s;
+  }
+  if (best === -Infinity) {
+    if (jinIdx >= 0 && countsAfterClaim[jinIdx] > 0) {
+      countsAfterClaim[jinIdx] -= 1;
+      const forced = scoreHandCounts(countsAfterClaim, openMeldsCount, visibleCounts, ctx);
+      countsAfterClaim[jinIdx] += 1;
+      return forced;
+    }
+    return scoreHandCounts(countsAfterClaim, openMeldsCount, visibleCounts, ctx);
   }
   return best;
 }
@@ -244,14 +276,22 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
   if (!claims) return { type: 'pass' };
   if (claims.canWin) return { type: 'win' };
 
-  const playableHand = handTiles.filter((t) => !isBonusTile(t));
+  const fuzhou = isFuzhouCtx(ctx);
+  const bonusFn = fuzhou ? isFuzhouBonusTile : isBonusTile;
+  const jinIdx = fuzhouJinIndex(ctx);
+  const playableHand = handTiles.filter((t) => !bonusFn(t));
   const handIdToIndex = new Map();
   for (let i = 0; i < playableHand.length; i++) {
     handIdToIndex.set(playableHand[i].id, playableHand[i].index);
   }
 
+  if (fuzhou && discardedTile && discardedTile.index === jinIdx) {
+    return { type: 'pass' };
+  }
+
   if (
     claims.kongOption &&
+    (!fuzhou || claims.kongOption.index !== jinIdx) &&
     Array.isArray(claims.kongOption.tileIds) &&
     claims.kongOption.tileIds.length === 3 &&
     claims.kongOption.tileIds.every((id) => handIdToIndex.has(id))
@@ -270,7 +310,7 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
   let bestChoice = { type: 'pass' };
   let bestGain = -Infinity;
 
-  if (claims.canPong && discardedTile && !isBonusTile(discardedTile) && counts[discardedTile.index] >= 2) {
+  if (claims.canPong && discardedTile && !bonusFn(discardedTile) && discardedTile.index !== jinIdx && counts[discardedTile.index] >= 2) {
     const nextCounts = counts.slice();
     nextCounts[discardedTile.index] -= 2;
     const afterScore = bestPostClaimScore(nextCounts, openCount + 1, visibleCounts, ctx);
@@ -288,6 +328,7 @@ function chooseClaim({ handTiles, openMelds = [], claims, discardedTile, visible
       const idxA = handIdToIndex.get(opt.tileIds[0]);
       const idxB = handIdToIndex.get(opt.tileIds[1]);
       if (idxA === undefined || idxB === undefined) continue;
+      if (idxA === jinIdx || idxB === jinIdx) continue;
 
       const nextCounts = counts.slice();
       nextCounts[idxA] -= 1;
@@ -320,7 +361,10 @@ function chooseDiscard({ handTiles, openMelds = [], visibleCounts, ctx }) {
   if (!Array.isArray(handTiles) || handTiles.length === 0) {
     throw new Error('Cannot choose discard from an empty hand');
   }
-  const playableHand = handTiles.filter((t) => !isBonusTile(t));
+  const fuzhou = isFuzhouCtx(ctx);
+  const bonusFn = fuzhou ? isFuzhouBonusTile : isBonusTile;
+  const jinIdx = fuzhouJinIndex(ctx);
+  const playableHand = handTiles.filter((t) => !bonusFn(t));
   if (playableHand.length === 0) {
     return handTiles[0].id;
   }
@@ -328,12 +372,15 @@ function chooseDiscard({ handTiles, openMelds = [], visibleCounts, ctx }) {
     return playableHand[0].id;
   }
 
+  const nonJinHand = jinIdx >= 0 ? playableHand.filter((t) => t.index !== jinIdx) : playableHand;
+  const candidateHand = nonJinHand.length > 0 ? nonJinHand : playableHand;
+
   const counts = countByIndex(playableHand);
   const openCount = openMelds.length;
   const bestTileByIndex = new Map();
 
-  for (let i = 0; i < playableHand.length; i++) {
-    const t = playableHand[i];
+  for (let i = 0; i < candidateHand.length; i++) {
+    const t = candidateHand[i];
     const prev = bestTileByIndex.get(t.index);
     if (prev === undefined || t.id < prev) {
       bestTileByIndex.set(t.index, t.id);
@@ -342,7 +389,7 @@ function chooseDiscard({ handTiles, openMelds = [], visibleCounts, ctx }) {
 
   let bestScore = -Infinity;
   let bestTie = Infinity;
-  let bestTileId = playableHand[0].id;
+  let bestTileId = candidateHand[0].id;
 
   for (const [idx, tileId] of bestTileByIndex.entries()) {
     counts[idx] -= 1;

@@ -66,6 +66,17 @@ test('HTTP server serves public/ only and exposes /healthz', async (t) => {
   assert.ok(guideBody.guide && Array.isArray(guideBody.guide.limitHands));
   assert.ok(Array.isArray(guideBody.guide.patterns));
   assert.ok(Array.isArray(guideBody.guide.flowers));
+
+  // Read-only Fuzhou scoring guide endpoint matches fuzhouScoring single source of truth
+  const fzGuideRes = await httpRequestNoKeepAlive(`${baseUrl}/api/guide/fuzhou`);
+  assert.equal(fzGuideRes.status, 200);
+  const fzGuideBody = JSON.parse(fzGuideRes.text);
+  assert.equal(fzGuideBody.startingPoints, 500);
+  assert.equal(fzGuideBody.basePoints, 3);
+  assert.equal(fzGuideBody.baseReservedWall, 18);
+  assert.ok(fzGuideBody.guide && Array.isArray(fzGuideBody.guide.winTiers));
+  assert.ok(Array.isArray(fzGuideBody.guide.bonuses));
+  assert.ok(Array.isArray(fzGuideBody.guide.notes));
 });
 
 function httpRequestNoKeepAlive(url, { method = 'GET', headers = {}, body = null, timeoutMs = 3000 } = {}) {

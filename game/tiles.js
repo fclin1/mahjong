@@ -6,6 +6,8 @@ const TOTAL_TILES = 136;
 const KIND_COUNT = 34;
 const BONUS_KIND_COUNT = 8;
 const TOTAL_TILES_HK = TOTAL_TILES + BONUS_KIND_COUNT;
+const TOTAL_TILES_FUZHOU = TOTAL_TILES_HK;
+const SUITED_KIND_COUNT = 27;
 
 function buildTileDefs() {
   const defs = [];
@@ -105,6 +107,25 @@ const ALL_TILE_DEFS = Object.freeze([...TILE_DEFS, ...BONUS_DEFS]);
  */
 function isBonusTile(tile) {
   return Boolean(tile && (tile.suit === 'flower' || tile.suit === 'season'));
+}
+
+/**
+ * Returns true iff tile is a Wind or Dragon honor tile.
+ * @param {{suit?: string}|null|undefined} tile
+ * @returns {boolean}
+ */
+function isHonorTile(tile) {
+  return Boolean(tile && (tile.suit === 'wind' || tile.suit === 'dragon'));
+}
+
+/**
+ * Returns true iff tile counts as a bonus (replacement/flower) tile in Fuzhou Mahjong.
+ * All 36 honors (Winds/Dragons) and Flowers/Seasons are replaced immediately.
+ * @param {{suit?: string}|null|undefined} tile
+ * @returns {boolean}
+ */
+function isFuzhouBonusTile(tile) {
+  return isBonusTile(tile) || isHonorTile(tile);
 }
 
 /**
@@ -218,7 +239,9 @@ function countByIndex(tiles) {
 module.exports = {
   TOTAL_TILES,
   TOTAL_TILES_HK,
+  TOTAL_TILES_FUZHOU,
   KIND_COUNT,
+  SUITED_KIND_COUNT,
   BONUS_KIND_COUNT,
   TILE_DEFS,
   BONUS_DEFS,
@@ -230,4 +253,6 @@ module.exports = {
   isNumberedSuit,
   suitOfIndex,
   isBonusTile,
+  isHonorTile,
+  isFuzhouBonusTile,
 };

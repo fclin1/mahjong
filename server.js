@@ -7,6 +7,12 @@ const { Server } = require('socket.io');
 const { TOTAL_TILES, KIND_COUNT } = require('./game/tiles');
 const { HK_MIN_FAN_OPTIONS, HK_MAX_FAN_OPTIONS } = require('./game/rules');
 const { HK_SCORING_GUIDE, HK_PAYOUT_TABLE, STARTING_POINTS } = require('./game/hkScoring');
+const {
+  FUZHOU_SCORING_GUIDE,
+  STARTING_POINTS: FUZHOU_STARTING_POINTS,
+  BASE_POINTS: FUZHOU_BASE_POINTS,
+  BASE_RESERVED_WALL: FUZHOU_BASE_RESERVED_WALL,
+} = require('./game/fuzhouScoring');
 const { createEngine } = require('./game/engine');
 
 const DEFAULT_PORT = 3000;
@@ -77,6 +83,15 @@ function createServerApp(options = {}) {
       minFanOptions: HK_MIN_FAN_OPTIONS,
       maxFanOptions: HK_MAX_FAN_OPTIONS,
       startingPoints: STARTING_POINTS,
+    });
+  });
+
+  app.get('/api/guide/fuzhou', (_req, res) => {
+    res.status(200).json({
+      guide: FUZHOU_SCORING_GUIDE,
+      startingPoints: FUZHOU_STARTING_POINTS,
+      basePoints: FUZHOU_BASE_POINTS,
+      baseReservedWall: FUZHOU_BASE_RESERVED_WALL,
     });
   });
 

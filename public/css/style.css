@@ -660,6 +660,11 @@ body {
   gap: var(--sp-2);
 }
 
+.lobby-rules-bar .variant-toggle {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .variant-toggle {
   display: inline-flex;
   padding: 2px;
@@ -939,6 +944,12 @@ body {
   border: 1px solid rgba(226, 107, 100, 0.65);
 }
 
+.tag-jin-out {
+  background: rgba(223, 192, 122, 0.16);
+  color: #f6e1a7;
+  border: 1px solid rgba(223, 192, 122, 0.52);
+}
+
 /* ==========================================================================
    Tabletop View — 3x3 Landscape CSS Grid
    ========================================================================== */
@@ -992,7 +1003,7 @@ body {
   align-content: flex-start;
   gap: 6px var(--sp-2);
   padding: 2px;
-  max-width: 200px;
+  max-width: 224px;
 }
 
 .corner-tl {
@@ -1023,6 +1034,18 @@ body {
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.hud-round-chip.is-fuzhou {
+  padding: 5px 8px;
+  max-width: 212px;
+}
+
+.hud-round-chip.is-fuzhou .hud-value {
+  font-size: 0.92rem;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .corner-tr {
@@ -1571,7 +1594,35 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 12px;
   width: 100%;
+}
+
+.fuzhou-jin-box .hub-meta-label {
+  color: var(--brass-bright);
+}
+
+.fuzhou-jin-slot {
+  border-style: solid;
+  border-color: var(--brass);
+  background: rgba(223, 192, 122, 0.12);
+  box-shadow: 0 0 14px rgba(223, 192, 122, 0.25);
+}
+
+.fuzhou-jin-box.is-robbed .hub-meta-label {
+  color: var(--ink-faint);
+}
+
+.fuzhou-jin-slot.is-robbed {
+  border-style: dashed;
+  border-color: rgba(223, 192, 122, 0.42);
+  background: rgba(223, 192, 122, 0.05);
+  box-shadow: none;
+}
+
+.fuzhou-jin-slot.is-robbed .mj-tile {
+  opacity: 0.48;
+  filter: grayscale(0.45);
 }
 
 .last-discard-box {
@@ -1711,7 +1762,7 @@ body {
 
 .action-bar {
   display: grid;
-  grid-template-columns: repeat(5, 84px);
+  grid-template-columns: minmax(84px, auto) repeat(4, 84px);
   gap: 8px;
   align-items: center;
   justify-content: center;
@@ -1737,6 +1788,19 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+
+.action-btn.action-win {
+  width: auto;
+  min-width: 84px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.action-btn.is-qiangjin {
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  padding: 0 10px;
 }
 
 .action-btn:disabled {
@@ -1865,6 +1929,192 @@ body {
   padding-top: 12px;
   padding-bottom: 4px;
   flex: 0 0 101px;
+}
+
+/* Fuzhou Mahjong (16/17-tile hand, Jin wildcard, 36 bonus tiles) */
+.table-view.is-fuzhou {
+  --tile-w: clamp(34px, 4.8vw, 60px);
+  --tile-h: clamp(45px, 6.4vw, 80px);
+  --drawn-gap: 10px;
+}
+
+.table-view.is-fuzhou .my-hand {
+  gap: 2px;
+}
+
+.table-view.is-fuzhou .zone-top .top-strip {
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: flex-start;
+  gap: 2px 6px;
+  max-height: 58px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.table-view.is-fuzhou .zone-top .seat-assets {
+  flex-wrap: wrap;
+  max-height: 44px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  gap: 2px 4px;
+}
+
+.table-view.is-fuzhou .zone-top .river-horizontal {
+  max-height: 76px;
+}
+
+.table-view.is-fuzhou .zone-top .river-horizontal .mj-tile.mini {
+  width: 26px;
+  height: 35px;
+}
+
+.table-view.is-fuzhou .side-meta {
+  overflow: hidden;
+  min-width: 0;
+}
+
+.table-view.is-fuzhou .side-rack {
+  overflow: auto;
+  gap: 4px;
+}
+
+.table-view.is-fuzhou .flower-strip {
+  max-height: 40px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: flex-start;
+}
+
+.table-view.is-fuzhou .flower-strip-side {
+  max-height: 66px;
+}
+
+.table-view.is-fuzhou .zone-bottom .flower-strip {
+  max-height: 42px;
+}
+
+.table-view.is-fuzhou .turn-status-hint {
+  font-size: 0.9rem;
+  line-height: 1.2;
+}
+
+.table-view.is-fuzhou .flower-strip .mj-tile.mini {
+  width: 24px;
+  height: 32px;
+  border-radius: 3px;
+}
+
+.table-view.is-fuzhou .zone-bottom .flower-strip .mj-tile.mini {
+  width: 28px;
+  height: 37px;
+  border-radius: 4px;
+}
+
+.table-view.is-fuzhou .zone-top .opponent-backs .mj-tile-back {
+  width: 16px;
+  height: 22px;
+}
+
+.mj-tile.is-jin {
+  box-shadow:
+    0 0 0 2px var(--brass-bright),
+    0 0 12px rgba(223, 192, 122, 0.55),
+    0 3px 7px rgba(0, 0, 0, 0.42);
+}
+
+.mj-tile.is-jin::before {
+  content: '金';
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  z-index: 4;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f6dfa0 0%, #c8962e 100%);
+  border: 1px solid #fff3cf;
+  color: #1f1708;
+  font-size: 0.58rem;
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.mj-tile.mini.is-jin::before {
+  min-width: 11px;
+  height: 11px;
+  font-size: 0.44rem;
+  top: 1px;
+  right: 1px;
+}
+
+.ft-item.is-warn {
+  color: #ffd0cd;
+  border: 1px solid rgba(226, 107, 100, 0.5);
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: rgba(226, 107, 100, 0.14);
+}
+
+.hk-fan-tracker.is-fuzhou {
+  top: 4px;
+  right: 10px;
+  width: clamp(186px, 20vw, 248px);
+  padding: 3px 6px;
+  gap: 2px;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-header {
+  padding-bottom: 2px;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-title {
+  font-size: 0.62rem;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-total {
+  font-size: 0.72rem;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px 6px;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-item {
+  font-size: 0.63rem;
+  line-height: 1.15;
+  padding: 0;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-item.is-full {
+  grid-column: 1 / -1;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-item.is-warn {
+  padding: 1px 4px;
+}
+
+.hk-fan-tracker.is-fuzhou .ft-item.is-meta {
+  margin-top: 1px;
+  padding-top: 2px;
+  border-top: 1px dashed rgba(243, 239, 228, 0.16);
+  color: var(--ink-faint);
+  font-weight: 600;
+}
+
+.ft-meta-val {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  font-weight: 700;
 }
 
 .my-hand-tile-drawn {
@@ -2078,6 +2328,44 @@ body {
 .mj-tile.is-winning {
   box-shadow: 0 0 0 2.5px var(--brass-bright), 0 0 18px rgba(242, 217, 153, 0.72);
   transform: translateY(-4px);
+}
+
+.mj-tile.is-jin.selected,
+.my-hand .mj-tile.is-jin.is-selected {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 1px;
+  box-shadow:
+    0 0 0 2px var(--brass-bright),
+    0 0 14px rgba(223, 192, 122, 0.65),
+    0 10px 20px rgba(0, 0, 0, 0.45);
+}
+
+.mj-tile.is-jin.highlighted,
+.mj-tile.is-jin.is-match {
+  box-shadow:
+    0 0 0 2px var(--brass-bright),
+    0 0 16px rgba(223, 192, 122, 0.72),
+    0 3px 7px rgba(0, 0, 0, 0.42);
+}
+
+.mj-tile.is-jin.latest,
+.mj-tile.is-jin.is-latest {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 1px;
+  box-shadow:
+    0 0 0 2px var(--jade),
+    0 0 14px rgba(223, 192, 122, 0.65),
+    0 0 10px var(--jade-glow);
+}
+
+.mj-tile.is-jin.winning,
+.mj-tile.is-jin.is-winning {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 1px;
+  box-shadow:
+    0 0 0 2.5px var(--brass-bright),
+    0 0 20px rgba(242, 217, 153, 0.8),
+    0 0 10px rgba(200, 150, 46, 0.55);
 }
 
 .my-hand .mj-tile.is-drawn-hint::after {
@@ -2398,8 +2686,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 280px;
-  height: 260px;
+  width: min(92vw, 480px);
+  height: auto;
+  min-height: 220px;
 }
 
 .fd-ring {
@@ -2416,6 +2705,11 @@ body {
 .fd-stage.is-season .fd-ring {
   border-color: var(--jade);
   box-shadow: 0 0 22px var(--jade-glow);
+}
+
+.fd-stage.is-honor .fd-ring {
+  border-color: #d9c082;
+  box-shadow: 0 0 22px rgba(217, 192, 130, 0.48);
 }
 
 .fd-stage.is-mixed .fd-ring {
@@ -2449,6 +2743,11 @@ body {
   box-shadow: 0 0 10px var(--jade-glow);
 }
 
+.fd-stage.is-honor .fd-spark {
+  background: radial-gradient(circle, #fff8e6 0%, #dfc07a 65%, #7c6228 100%);
+  box-shadow: 0 0 10px rgba(217, 192, 130, 0.55);
+}
+
 .fd-stage.is-mixed .fd-spark {
   background: radial-gradient(circle, #fff8df 0%, var(--brass-bright) 65%, var(--brass) 100%);
   box-shadow: 0 0 10px var(--brass-glow);
@@ -2461,6 +2760,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  max-width: min(92vw, 480px);
   padding: 14px 22px;
   border-radius: var(--r-lg);
   background: radial-gradient(circle at 50% 20%, rgba(36, 94, 70, 0.94) 0%, rgba(10, 32, 24, 0.96) 80%);
@@ -2472,6 +2772,12 @@ body {
 .fd-stage.is-season .fd-card {
   border-color: var(--jade);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px var(--jade-glow);
+}
+
+.fd-stage.is-honor .fd-card {
+  border-color: #dfc07a;
+  background: radial-gradient(circle at 50% 20%, rgba(44, 62, 82, 0.94) 0%, rgba(12, 22, 30, 0.96) 80%);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 28px rgba(223, 192, 122, 0.34);
 }
 
 .fd-stage.is-mixed .fd-card {
@@ -2491,15 +2797,21 @@ body {
   color: #b7f5db;
 }
 
+.fd-stage.is-honor .fd-badge {
+  color: #f6e3b0;
+}
+
 .fd-stage.is-mixed .fd-badge {
   color: var(--brass-bright);
 }
 
 .fd-tiles {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  max-width: min(92vw, 440px);
 }
 
 .fd-tiles .mj-tile {
@@ -3647,7 +3959,8 @@ body {
     gap: var(--sp-2);
   }
 
-  .hk-fan-tracker {
+  .hk-fan-tracker,
+  .hk-fan-tracker.is-fuzhou {
     position: static;
     width: 100%;
     order: -1;
@@ -3733,22 +4046,42 @@ body {
 
   .action-bar {
     width: 100%;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: 1.35fr repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 0 5px;
   }
 
-  .action-btn {
+  .action-btn,
+  .action-btn.action-win {
     width: 100%;
+    min-width: 0;
     font-size: 0.7rem;
     letter-spacing: 0.01em;
     padding: 0 2px;
+  }
+
+  .action-btn.is-qiangjin {
+    font-size: 0.64rem;
+    letter-spacing: 0;
+    padding: 0 4px;
+  }
+
+  .table-view.is-fuzhou {
+    --tile-w: clamp(34px, 11vw, 44px);
+    --tile-h: clamp(45px, 14.5vw, 58px);
+    --drawn-gap: 8px;
   }
 
   .table-grid .seat-zone .flower-strip .mj-tile.mini {
     width: 34px;
     height: 45px;
     border-radius: 4px;
+  }
+
+  .table-view.is-fuzhou .seat-zone .flower-strip .mj-tile.mini {
+    width: 26px;
+    height: 35px;
+    border-radius: 3px;
   }
 
   .my-hand {
@@ -3762,6 +4095,32 @@ body {
 
   .my-hand-tile-drawn {
     margin-left: var(--drawn-gap);
+  }
+
+  .table-view.is-fuzhou .zone-top .top-strip {
+    max-height: none;
+    overflow: visible;
+    justify-content: flex-start;
+  }
+
+  .table-view.is-fuzhou .zone-top .seat-assets {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .table-view.is-fuzhou .zone-top .river-horizontal {
+    max-height: none;
+  }
+
+  .table-view.is-fuzhou .flower-strip,
+  .table-view.is-fuzhou .flower-strip-side,
+  .table-view.is-fuzhou .zone-bottom .flower-strip {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .hud-round-chip.is-fuzhou {
+    max-width: 100%;
   }
 
   .combo-picker {
@@ -3788,6 +4147,12 @@ body {
 
   .guide-table {
     font-size: 0.76rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .table-view.is-fuzhou .my-hand-tile-drawn {
+    margin-left: 0;
   }
 }
 

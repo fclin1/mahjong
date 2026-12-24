@@ -1,10 +1,11 @@
 'use strict';
 
-const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile } = require('./tiles');
+const { KIND_COUNT, countByIndex, isNumberedSuit, isBonusTile, isFuzhouBonusTile } = require('./tiles');
 const { isThirteenOrphans, evaluateHkHand } = require('./hkScoring');
+const { isValidSuitedIndex, isFuzhouWinningHand, canWinQiangjin, evaluateFuzhouHand } = require('./fuzhouScoring');
 
 const RULES_ID = 'barebones-v1';
-const VALID_VARIANTS = Object.freeze(['barebones-v1', 'hk-old-style']);
+const VALID_VARIANTS = Object.freeze(['barebones-v1', 'hk-old-style', 'fuzhou']);
 const DEFAULT_HK_CONFIG = Object.freeze({ variant: 'hk-old-style', minFan: 3, maxFan: 10 });
 const HK_MIN_FAN_OPTIONS = Object.freeze([0, 1, 2, 3, 4, 5]);
 const HK_MAX_FAN_OPTIONS = Object.freeze([8, 10, 13]);
@@ -66,6 +67,11 @@ function isWinningHand(closedCounts, openMeldsCount, ctx) {
   if (!Array.isArray(closedCounts) || closedCounts.length !== KIND_COUNT) {
     return false;
   }
+
+  if (ctx && ctx.variant === 'fuzhou') {
+    return isFuzhouWinningHand(closedCounts, openMeldsCount, ctx);
+  }
+
   if (!Number.isInteger(openMeldsCount) || openMeldsCount < 0 || openMeldsCount > 4) {
     return false;
   }
@@ -99,11 +105,11 @@ function isWinningHand(closedCounts, openMeldsCount, ctx) {
   return false;
 }
 
-function groupTileIdsByIndex(handTiles) {
+function groupTileIdsByIndex(handTiles, excludeBonusFn = isBonusTile) {
   const byIndex = Array.from({ length: KIND_COUNT }, () => []);
   for (let i = 0; i < handTiles.length; i++) {
     const tile = handTiles[i];
-    if (isBonusTile(tile) || tile.index < 0 || tile.index >= KIND_COUNT) continue;
+    if (excludeBonusFn(tile) || tile.index < 0 || tile.index >= KIND_COUNT) continue;
     byIndex[tile.index].push(tile.id);
   }
   for (let i = 0; i < KIND_COUNT; i++) {
@@ -130,6 +136,68 @@ function groupTileIdsByIndex(handTiles) {
  * @returns {{ canWin: boolean, kongOption: object|null, canPong: boolean, chiOptions: Array<{tileIds: number[], indices: number[]}> }}
  */
 function getDiscardClaims({ seat, discarder, tile, handTiles, openMelds = [], wallRemaining, ctx }) {
+  const isFuzhou = Boolean(ctx && ctx.variant === 'fuzhou');
+  if (isFuzhou) {
+    const jinIndex = isValidSuitedIndex(ctx.jinIndex) ? ctx.jinIndex : -1;
+    // Discarded bonus tiles or Jin tiles cannot be claimed or won off.
+    if (seat === discarder || !tile || isFuzhouBonusTile(tile) || tile.index === jinIndex) {
+      return { canWin: false, winRank: 0, winKind: null, kongOption: null, canPong: false, chiOptions: [] };
+    }
+
+    const playableHand = handTiles.filter((t) => !isFuzhouBonusTile(t));
+    let canWin = false;
+    let winRank = 0;
+    let winKind = null;
+    if (!ctx.hasDiscardedJin) {
+      const fzRes = evaluateFuzhouHand({
+        closedTiles: [...playableHand, tile],
+        openMelds,
+        flowers: ctx.flowers || [],
+        jinIndex,
+        winType: 'discard_win',
+        isTianhu: false,
+        isQiangjin: false,
+        isDealer: Boolean(ctx.isDealer),
+        lianzhuangCount: ctx.lianzhuangCount || 0,
+      });
+      canWin = fzRes.valid;
+      winRank = fzRes.valid ? fzRes.winRank : 0;
+      winKind = fzRes.valid ? fzRes.winId : null;
+    }
+
+    if (wallRemaining <= 0) {
+      return { canWin, winRank, winKind, kongOption: null, canPong: false, chiOptions: [] };
+    }
+
+    const byIndex = groupTileIdsByIndex(playableHand, isFuzhouBonusTile);
+    const matchIds = byIndex[tile.index];
+    const kongOption = wallRemaining >= 2 && matchIds.length === 3
+      ? { kind: 'discard', index: tile.index, tileIds: matchIds.slice(0, 3) }
+      : null;
+    const canPong = matchIds.length >= 2;
+    const chiOptions = [];
+
+    if (seat === (discarder + 1) % 4 && isNumberedSuit(tile.index)) {
+      const pos = tile.index % 9;
+      const candidates = [];
+      if (pos >= 2) candidates.push([tile.index - 2, tile.index - 1]);
+      if (pos >= 1 && pos <= 7) candidates.push([tile.index - 1, tile.index + 1]);
+      if (pos <= 6) candidates.push([tile.index + 1, tile.index + 2]);
+
+      for (const [idxA, idxB] of candidates) {
+        if (idxA === jinIndex || idxB === jinIndex) continue;
+        if (byIndex[idxA].length > 0 && byIndex[idxB].length > 0) {
+          chiOptions.push({
+            tileIds: [byIndex[idxA][0], byIndex[idxB][0]],
+            indices: [idxA, idxB],
+          });
+        }
+      }
+    }
+
+    return { canWin, winRank, winKind, kongOption, canPong, chiOptions };
+  }
+
   if (seat === discarder || !tile || isBonusTile(tile)) {
     return { canWin: false, kongOption: null, canPong: false, chiOptions: [] };
   }
@@ -208,6 +276,101 @@ function getDiscardClaims({ seat, discarder, tile, handTiles, openMelds = [], wa
  * @returns {{ canWin: boolean, kongOptions: Array<{kind: 'concealed'|'added', index: number, tileIds: number[]}> }}
  */
 function getSelfActions({ handTiles, openMelds = [], wallRemaining, ctx }) {
+  const isFuzhou = Boolean(ctx && ctx.variant === 'fuzhou');
+  if (isFuzhou) {
+    const jinIndex = isValidSuitedIndex(ctx.jinIndex) ? ctx.jinIndex : -1;
+    const playableHand = handTiles.filter((t) => !isFuzhouBonusTile(t));
+    const isTianhu = Boolean(ctx.isFirstTurn && ctx.isDealer);
+    const drawnIsJin = Boolean(ctx.winningTile && ctx.winningTile.index === jinIndex);
+    const isFirstDrawJinQiangjin = Boolean(ctx.isFirstDrawForSeat && !isTianhu && drawnIsJin);
+
+    const directEval = evaluateFuzhouHand({
+      closedTiles: playableHand,
+      openMelds,
+      flowers: ctx.flowers || [],
+      jinIndex,
+      winType: 'self_draw',
+      isTianhu,
+      isQiangjin: isFirstDrawJinQiangjin,
+      isDealer: Boolean(ctx.isDealer),
+      lianzhuangCount: ctx.lianzhuangCount || 0,
+    });
+
+    let canWin = directEval.valid;
+    let winKind = directEval.valid ? directEval.winId : null;
+    let canQiangjin = Boolean(directEval.valid && directEval.winId === 'qiangjin');
+    let isDealerQiangjin = false;
+
+    // Dealer opening-turn Qiangjin: discard 1 non-Jin tile and rob the face-up Jin tile to win
+    // (or upgrade an existing Tianhu to a strictly higher unitScore such as Jinlong or +1 Jin).
+    if (isTianhu && ctx.jinTile && isValidSuitedIndex(jinIndex)) {
+      let bestUnitScore = directEval.valid ? directEval.unitScore : -1;
+      const seenIdx = new Set();
+      for (let i = 0; i < playableHand.length; i++) {
+        const drop = playableHand[i];
+        if (drop.index === jinIndex || seenIdx.has(drop.index)) continue;
+        seenIdx.add(drop.index);
+        const swapped = playableHand.slice(0, i).concat(playableHand.slice(i + 1), [ctx.jinTile]);
+        if (!canWinQiangjin(swapped, openMelds.length, jinIndex)) continue;
+        const qEval = evaluateFuzhouHand({
+          closedTiles: swapped,
+          openMelds,
+          flowers: ctx.flowers || [],
+          jinIndex,
+          winType: 'self_draw',
+          isTianhu: false,
+          isQiangjin: true,
+          isDealer: true,
+          lianzhuangCount: ctx.lianzhuangCount || 0,
+        });
+        if (qEval.valid && qEval.unitScore > bestUnitScore) {
+          bestUnitScore = qEval.unitScore;
+          canWin = true;
+          canQiangjin = qEval.winId === 'qiangjin';
+          isDealerQiangjin = true;
+          winKind = qEval.winId;
+        }
+      }
+    }
+
+    const kongOptions = [];
+    if (wallRemaining >= 2) {
+      const byIndex = groupTileIdsByIndex(playableHand, isFuzhouBonusTile);
+      if (wallRemaining >= 3) {
+        for (let index = 0; index < KIND_COUNT; index++) {
+          if (index === jinIndex) continue;
+          if (byIndex[index].length === 4) {
+            kongOptions.push({
+              kind: 'concealed',
+              index,
+              tileIds: byIndex[index].slice(0, 4),
+            });
+          }
+        }
+      }
+
+      const seenAdded = new Set();
+      for (let i = 0; i < openMelds.length; i++) {
+        const meld = openMelds[i];
+        if (meld.type !== 'pong') continue;
+        const idx = meld.index !== undefined
+          ? meld.index
+          : (meld.tiles && meld.tiles[0] ? meld.tiles[0].index : undefined);
+        if (idx === undefined || idx === jinIndex || seenAdded.has(idx)) continue;
+        if (byIndex[idx] && byIndex[idx].length >= 1) {
+          seenAdded.add(idx);
+          kongOptions.push({
+            kind: 'added',
+            index: idx,
+            tileIds: [byIndex[idx][0]],
+          });
+        }
+      }
+    }
+
+    return { canWin, canQiangjin, isDealerQiangjin, winKind, kongOptions };
+  }
+
   const playableHand = handTiles.filter((t) => !isBonusTile(t));
   const counts = countByIndex(playableHand);
   let canWin = isWinningHand(counts, openMelds.length, ctx);
@@ -285,6 +448,11 @@ function compareClaims(a, b, discarder) {
     return pb - pa;
   }
   if (a.type === 'win' && b.type === 'win') {
+    const ra = Number.isInteger(a.winRank) ? a.winRank : 0;
+    const rb = Number.isInteger(b.winRank) ? b.winRank : 0;
+    if (ra !== rb) {
+      return rb - ra;
+    }
     const da = (a.seat - discarder + 4) % 4;
     const db = (b.seat - discarder + 4) % 4;
     return da - db;

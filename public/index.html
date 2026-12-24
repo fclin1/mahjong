@@ -34,7 +34,7 @@
             <span class="brand-mark" aria-hidden="true">中</span>
             <div class="brand-copy">
               <h1>Mahjong</h1>
-              <p class="subtitle">Barebones 136 &amp; HK Old Style 144</p>
+              <p class="subtitle">Barebones 136, HK Old Style 144 &amp; Fuzhou 144</p>
             </div>
           </div>
           <div class="lobby-header-actions">
@@ -121,6 +121,7 @@
                 <div class="variant-toggle" role="radiogroup" aria-label="Mahjong variant">
                   <button id="variant-barebones-btn" class="variant-btn is-active" type="button" role="radio" aria-checked="true">Barebones (136)</button>
                   <button id="variant-hk-btn" class="variant-btn" type="button" role="radio" aria-checked="false">HK Old Style (144)</button>
+                  <button id="variant-fuzhou-btn" class="variant-btn" type="button" role="radio" aria-checked="false">Fuzhou (144)</button>
                 </div>
               </div>
               <div id="lobby-hk-options" class="lobby-hk-options hidden">
@@ -264,6 +265,12 @@
           </div>
 
           <div class="hub-middle-row">
+            <div id="fuzhou-jin-box" class="last-discard-box fuzhou-jin-box hidden">
+              <span id="fuzhou-jin-label" class="hub-meta-label">JIN 金</span>
+              <div id="fuzhou-jin-slot" class="last-discard-slot fuzhou-jin-slot" aria-label="Jin wildcard tile">
+                <span class="empty-slot-dash" aria-hidden="true">—</span>
+              </div>
+            </div>
             <div class="last-discard-box">
               <span class="hub-meta-label">LAST</span>
               <div id="last-discard-slot" class="last-discard-slot" aria-label="Last discarded tile">
@@ -335,9 +342,9 @@
           <div id="my-hand" class="my-hand" role="group" aria-label="Your hand tiles"></div>
 
           <!-- Translucent lower-right HK live fan tracker -->
-          <aside id="hk-fan-tracker" class="hk-fan-tracker hidden" aria-label="Live Hong Kong fan tracker">
+          <aside id="hk-fan-tracker" class="hk-fan-tracker hidden" aria-label="Live scoring tracker">
             <div class="ft-header">
-              <span class="ft-title">Fan</span>
+              <span id="ft-title" class="ft-title">Fan</span>
               <span id="ft-total" class="ft-total">0 / 3F</span>
             </div>
             <ul id="ft-list" class="ft-list"></ul>
@@ -477,28 +484,28 @@
 
           <div id="settings-fan-tracker-row" class="settings-row">
             <div class="settings-copy">
-              <div class="settings-label">HK Fan Tracker</div>
-              <p class="settings-desc">Show live locked fan and on-track hints in Hong Kong mode</p>
+              <div class="settings-label">Live Tracker</div>
+              <p class="settings-desc">Show live fan or bonus tracker in HK and Fuzhou modes</p>
             </div>
             <button
               id="settings-fan-tracker-toggle"
               class="btn btn-secondary btn-sm"
               type="button"
               aria-pressed="true"
-              aria-label="Hide HK fan tracker"
-              title="Toggle HK fan tracker"
+              aria-label="Hide live tracker"
+              title="Toggle live tracker"
             >On</button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- ================= HK SCORING GUIDE MODAL ================= -->
+    <!-- ================= SCORING GUIDE MODAL (HK / Fuzhou) ================= -->
     <div id="hk-guide-modal" class="modal-backdrop guide-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hk-guide-title">
       <div class="modal-card guide-card">
         <header class="guide-header">
           <div>
-            <span class="modal-outcome-badge">Hong Kong Old Style · 144 Tiles</span>
+            <span id="hk-guide-badge" class="modal-outcome-badge">Hong Kong Old Style · 144 Tiles</span>
             <h2 id="hk-guide-title">Scoring Guide</h2>
             <p id="hk-guide-active-rules" class="guide-active-rules"></p>
           </div>
@@ -530,7 +537,7 @@
 
         <div id="round-end-hk-section" class="modal-hk-section hidden">
           <div class="modal-hk-header">
-            <span class="modal-hand-label">Fan Breakdown</span>
+            <span id="round-end-hk-title" class="modal-hand-label">Fan Breakdown</span>
             <span id="round-end-fan-total" class="fan-total-pill"></span>
           </div>
           <ul id="round-end-fan-list" class="fan-list"></ul>

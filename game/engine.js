@@ -7,8 +7,11 @@ const {
   sortTiles,
   TOTAL_TILES,
   TOTAL_TILES_HK,
+  TOTAL_TILES_FUZHOU,
   KIND_COUNT,
+  countByIndex,
   isBonusTile,
+  isFuzhouBonusTile,
 } = require('./tiles');
 const {
   RULES_ID,
@@ -26,6 +29,15 @@ const {
   evaluateLiveHkFan,
   computeRoundPayout,
 } = require('./hkScoring');
+const {
+  STARTING_POINTS: FUZHOU_STARTING_POINTS,
+  FUZHOU_HAND_SIZE,
+  computeReservedWallCount,
+  analyzeFuzhouHandShape,
+  evaluateFuzhouHand,
+  computeFuzhouPayout,
+  evaluateLiveFuzhouStatus,
+} = require('./fuzhouScoring');
 const { chooseSelfAction, chooseClaim, chooseDiscard } = require('./bot');
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -120,6 +132,20 @@ function cloneFinalStandings(standings) {
   return standings.map((row) => ({ ...row }));
 }
 
+function cloneFuzhouScore(fzScore) {
+  return {
+    winId: fzScore.winId,
+    winName: fzScore.winName,
+    winZh: fzScore.winZh,
+    baseSum: fzScore.baseSum,
+    multiplier: fzScore.multiplier,
+    unitScore: fzScore.unitScore,
+    breakdown: fzScore.breakdown.map((entry) => ({ ...entry })),
+    pointDeltas: fzScore.pointDeltas.slice(),
+    updatedScores: fzScore.updatedScores.slice(),
+  };
+}
+
 function cloneRoundResult(result) {
   const copy = {
     type: result.type,
@@ -131,6 +157,9 @@ function cloneRoundResult(result) {
   };
   if (result.hkScore !== undefined) {
     copy.hkScore = result.hkScore ? cloneHkScore(result.hkScore) : null;
+  }
+  if (result.fuzhouScore !== undefined) {
+    copy.fuzhouScore = result.fuzhouScore ? cloneFuzhouScore(result.fuzhouScore) : null;
   }
   if (result.matchComplete !== undefined) {
     copy.matchComplete = Boolean(result.matchComplete);
@@ -167,6 +196,20 @@ function isHkRoom(room) {
   return room.config.variant === 'hk-old-style';
 }
 
+function isFuzhouRoom(room) {
+  return room.config.variant === 'fuzhou';
+}
+
+function isScoredRoom(room) {
+  return isHkRoom(room) || isFuzhouRoom(room);
+}
+
+function playableWallCount(room) {
+  if (!isFuzhouRoom(room)) return room.wall.length;
+  const reserved = computeReservedWallCount(room.seats, Boolean(room.jinTile));
+  return Math.max(0, room.wall.length - reserved);
+}
+
 function seatWindOf(room, seatIndex) {
   return (seatIndex - room.dealerSeat + 4) % 4;
 }
@@ -187,6 +230,7 @@ function sameIdSet(a, b) {
 function createEmptyActions() {
   return {
     canWin: false,
+    winKind: null,
     canPong: false,
     canPass: false,
     kongOptions: [],
@@ -221,7 +265,13 @@ function createEngine(options = {}) {
   const generateToken = options.generateToken || (() => crypto.randomBytes(16).toString('hex'));
   const deckFactory =
     options.deckFactory ||
-    ((cfg) => shuffle(createDeck({ includeBonus: Boolean(cfg && cfg.variant === 'hk-old-style') }), randInt));
+    ((cfg) =>
+      shuffle(
+        createDeck({
+          includeBonus: Boolean(cfg && (cfg.variant === 'hk-old-style' || cfg.variant === 'fuzhou')),
+        }),
+        randInt
+      ));
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
 
   /** @type {Map<string, object>} */
@@ -315,6 +365,9 @@ function createEngine(options = {}) {
 
   function computeVisibleCounts(room) {
     const counts = new Array(KIND_COUNT).fill(0);
+    if (isFuzhouRoom(room) && room.jinTile && room.jinTile.index < KIND_COUNT) {
+      counts[room.jinTile.index] += 1;
+    }
     for (const s of room.seats) {
       if (!s) continue;
       for (const tile of s.discards) {
@@ -330,6 +383,24 @@ function createEngine(options = {}) {
   }
 
   function buildRulesContext(room, seatIndex, extras = {}) {
+    if (isFuzhouRoom(room)) {
+      const seat = room.seats[seatIndex];
+      return {
+        variant: 'fuzhou',
+        jinIndex: room.jinTile ? room.jinTile.index : -1,
+        jinTile: room.jinTile || null,
+        flowers: seat ? seat.flowers.slice() : [],
+        winType: extras.winType || 'self_draw',
+        hasDiscardedJin: Boolean(seat && seat.discardedJin),
+        isDealer: seatIndex === room.dealerSeat,
+        lianzhuangCount: room.lianzhuangCount || 0,
+        isLastTile: extras.isLastTile !== undefined ? Boolean(extras.isLastTile) : playableWallCount(room) <= 0,
+        isKongReplacement: Boolean(extras.isKongReplacement),
+        isFirstTurn: Boolean(extras.isFirstTurn),
+        isFirstDrawForSeat: Boolean(extras.isFirstDrawForSeat),
+        winningTile: extras.winningTile || null,
+      };
+    }
     if (!isHkRoom(room)) {
       return { variant: 'barebones-v1' };
     }
@@ -384,12 +455,22 @@ function createEngine(options = {}) {
    * Draw one non-bonus playable tile. Initial draw comes from head (or tail if fromTail=true).
    * In hk-old-style, any Flower/Season drawn is moved to seat.flowers and immediately replaced
    * from wall tail until a non-bonus tile is drawn or the wall empties (returns null).
+   * In fuzhou, completing an honor quad on the final drawable tile can expand reserved wall
+   * past room.wall.length; playableWallCount clamps to 0 and this returns null to trigger an
+   * exhaustive draw with all 144 tiles conserved.
    */
   function drawPlayableTile(room, seat, fromTail = false) {
     let takeFromTail = Boolean(fromTail);
-    while (room.wall.length > 0) {
+    const fuzhou = isFuzhouRoom(room);
+    const hk = isHkRoom(room);
+    while (fuzhou ? playableWallCount(room) > 0 : room.wall.length > 0) {
       const tile = takeFromTail ? room.wall.pop() : room.wall.shift();
-      if (isHkRoom(room) && isBonusTile(tile)) {
+      if (fuzhou && isFuzhouBonusTile(tile)) {
+        seat.flowers.push(tile);
+        takeFromTail = true;
+        continue;
+      }
+      if (hk && isBonusTile(tile)) {
         seat.flowers.push(tile);
         takeFromTail = true;
         continue;
@@ -463,11 +544,83 @@ function createEngine(options = {}) {
       result.finalStandings = null;
       // Exhaustive draw retains dealer seat & round.
       room.advanceOnPlayAgain = false;
+    } else if (isFuzhouRoom(room)) {
+      const pointDeltas = computeFuzhouPayout({
+        winnerSeat: null,
+        discarderSeat: null,
+        winType: 'draw',
+        unitScore: 0,
+      });
+      const updatedScores = room.seats.map((s) => s.score);
+      result.fuzhouScore = {
+        winId: 'draw',
+        winName: 'Exhaustive Draw',
+        winZh: '流局',
+        baseSum: 0,
+        multiplier: 0,
+        unitScore: 0,
+        breakdown: [],
+        pointDeltas,
+        updatedScores,
+      };
+      result.matchComplete = false;
+      result.finalStandings = null;
+      room.advanceOnPlayAgain = false;
+      room.incrementLianzhuangOnPlayAgain = true;
     }
 
     room.roundResult = result;
     room.actionSeq += 1;
     touchActivity(room);
+  }
+
+  function applyFuzhouWinResult(room, result, { winnerSeat, discarderSeat, winType, closedTiles, openMelds, isTianhu, isQiangjin }) {
+    const winner = room.seats[winnerSeat];
+    const evalResult = evaluateFuzhouHand({
+      closedTiles,
+      openMelds,
+      flowers: winner.flowers,
+      jinIndex: room.jinTile ? room.jinTile.index : -1,
+      winType,
+      isTianhu,
+      isQiangjin,
+      isDealer: winnerSeat === room.dealerSeat,
+      lianzhuangCount: room.lianzhuangCount || 0,
+    });
+
+    const pointDeltas = computeFuzhouPayout({
+      winnerSeat,
+      discarderSeat,
+      winType,
+      unitScore: evalResult.unitScore,
+    });
+
+    for (let i = 0; i < 4; i += 1) {
+      room.seats[i].score += pointDeltas[i];
+    }
+    const updatedScores = room.seats.map((s) => s.score);
+
+    result.fuzhouScore = {
+      winId: evalResult.winId,
+      winName: evalResult.winName,
+      winZh: evalResult.winZh,
+      baseSum: evalResult.baseSum,
+      multiplier: evalResult.multiplier,
+      unitScore: evalResult.unitScore,
+      breakdown: evalResult.breakdown,
+      pointDeltas,
+      updatedScores,
+    };
+    result.matchComplete = false;
+    result.finalStandings = null;
+
+    if (winnerSeat === room.dealerSeat) {
+      room.advanceOnPlayAgain = false;
+      room.incrementLianzhuangOnPlayAgain = true;
+    } else {
+      room.advanceOnPlayAgain = true;
+      room.incrementLianzhuangOnPlayAgain = false;
+    }
   }
 
   function applyHkWinResult(room, result, { winnerSeat, discarderSeat, winType, winningTile, closedTiles, openMelds, isFirstTurn, isKongReplacement, isLastTile }) {
@@ -529,13 +682,81 @@ function createEngine(options = {}) {
     }
   }
 
-  function finishSelfDrawWin(room, seat) {
-    const winningTile =
+  function chooseDealerQiangjinDiscard(room, seat) {
+    const jinIndex = room.jinTile.index;
+    let bestDropIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < seat.hand.length; i++) {
+      if (seat.hand[i].index === jinIndex) continue;
+      const swapped = seat.hand.slice(0, i).concat(seat.hand.slice(i + 1), [room.jinTile]);
+      const shape = analyzeFuzhouHandShape(
+        countByIndex(swapped),
+        seat.openMelds.length,
+        jinIndex
+      );
+      if (!shape.validStandard || shape.jinCount > 3) continue;
+      const ev = evaluateFuzhouHand({
+        closedTiles: swapped,
+        openMelds: seat.openMelds,
+        flowers: seat.flowers,
+        jinIndex,
+        winType: 'self_draw',
+        isTianhu: false,
+        isQiangjin: true,
+        isDealer: true,
+        lianzhuangCount: room.lianzhuangCount || 0,
+      });
+      if (ev.valid && ev.unitScore > bestScore) {
+        bestScore = ev.unitScore;
+        bestDropIdx = i;
+      }
+    }
+    return bestDropIdx;
+  }
+
+  function finishSelfDrawWin(room, seat, opts = {}) {
+    const fuzhou = isFuzhouRoom(room);
+    const isHeavenly = room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat;
+    const isLastTile = playableWallCount(room) <= 0;
+    const wasKongReplacement = room.isKongReplacement;
+
+    let isQiangjin = false;
+    let isTianhu = isHeavenly;
+    let winningTile =
       seat.hand.find((t) => t.id === seat.drawnTileId) ||
       seat.hand[seat.hand.length - 1];
-    const isHeavenly = room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat;
-    const isLastTile = room.wall.length === 0;
-    const wasKongReplacement = room.isKongReplacement;
+
+    if (fuzhou && opts.isDealerQiangjin && room.jinTile) {
+      const dropIdx = chooseDealerQiangjinDiscard(room, seat);
+      if (dropIdx >= 0) {
+        const dropped = seat.hand.splice(dropIdx, 1)[0];
+        seat.discards.push(dropped);
+        seat.hand = sortTiles([...seat.hand, room.jinTile]);
+        seat.drawnTileId = room.jinTile.id;
+        winningTile = room.jinTile;
+        room.jinRobbed = true;
+        isQiangjin = true;
+        isTianhu = false;
+      }
+    } else if (
+      fuzhou &&
+      !isHeavenly &&
+      seat.discards.length === 0 &&
+      room.meldCount === 0 &&
+      !wasKongReplacement &&
+      room.jinTile &&
+      winningTile &&
+      winningTile.index === room.jinTile.index
+    ) {
+      const shape = analyzeFuzhouHandShape(
+        countByIndex(seat.hand),
+        seat.openMelds.length,
+        room.jinTile.index
+      );
+      if (shape.validStandard && shape.jinCount <= 3) {
+        isQiangjin = true;
+      }
+    }
 
     clearRoomTimers(room);
     room.claimState = null;
@@ -563,6 +784,16 @@ function createEngine(options = {}) {
         isKongReplacement: wasKongReplacement,
         isLastTile,
       });
+    } else if (fuzhou) {
+      applyFuzhouWinResult(room, result, {
+        winnerSeat: seat.seat,
+        discarderSeat: null,
+        winType: 'self_draw',
+        closedTiles: seat.hand,
+        openMelds: seat.openMelds,
+        isTianhu,
+        isQiangjin,
+      });
     }
 
     room.roundResult = result;
@@ -572,8 +803,14 @@ function createEngine(options = {}) {
   }
 
   function executeSelfKong(room, seat, option) {
-    if (room.wall.length === 0) {
+    if (playableWallCount(room) <= 0) {
       return err('INVALID_ACTION', 'Cannot declare Kong when wall is empty.');
+    }
+    if (isFuzhouRoom(room)) {
+      const minPlayable = option.kind === 'concealed' ? 3 : 2;
+      if (playableWallCount(room) < minPlayable) {
+        return err('INVALID_ACTION', 'Not enough playable wall tiles remaining to declare Kong.');
+      }
     }
     if (option.kind === 'concealed') {
       const removed = removeTilesFromHandByIds(seat, option.tileIds);
@@ -633,11 +870,17 @@ function createEngine(options = {}) {
     room.isKongReplacement = false;
     room.discardCount += 1;
 
+    const fuzhou = isFuzhouRoom(room);
+    if (fuzhou && room.jinTile && tile.index === room.jinTile.index) {
+      seat.discardedJin = true;
+    }
+
     clearRoomTimers(room);
 
     const isDealerFirstDiscard =
       room.discardCount === 1 && room.meldCount === 0 && seat.seat === room.dealerSeat;
-    const isLastTile = room.wall.length === 0;
+    const wallRem = playableWallCount(room);
+    const isLastTile = wallRem <= 0;
 
     const eligible = new Map();
     for (let i = 0; i < 4; i += 1) {
@@ -656,9 +899,48 @@ function createEngine(options = {}) {
         tile,
         handTiles: other.hand,
         openMelds: other.openMelds,
-        wallRemaining: room.wall.length,
+        wallRemaining: wallRem,
         ctx,
       });
+
+      // Fuzhou non-dealer opening-turn Qiangjin: rob the face-up Jin tile on dealer's first discard.
+      if (
+        fuzhou &&
+        isDealerFirstDiscard &&
+        room.jinTile &&
+        tile.index !== room.jinTile.index &&
+        !other.discardedJin
+      ) {
+        const closedWithJin = [...other.hand, room.jinTile];
+        const shape = analyzeFuzhouHandShape(
+          countByIndex(closedWithJin),
+          other.openMelds.length,
+          room.jinTile.index
+        );
+        if (shape.validStandard && shape.jinCount <= 3) {
+          const qEval = evaluateFuzhouHand({
+            closedTiles: closedWithJin,
+            openMelds: other.openMelds,
+            flowers: other.flowers,
+            jinIndex: room.jinTile.index,
+            winType: 'self_draw',
+            isTianhu: false,
+            isQiangjin: true,
+            isDealer: false,
+            lianzhuangCount: room.lianzhuangCount || 0,
+          });
+          if (qEval.valid) {
+            const prevRank = claims.canWin ? (claims.winRank || 0) : -1;
+            claims.canWin = true;
+            claims.isQiangjin = true;
+            if (qEval.winRank >= prevRank) {
+              claims.winRank = qEval.winRank;
+              claims.winKind = qEval.winId;
+            }
+          }
+        }
+      }
+
       if (hasAnyClaim(claims)) {
         eligible.set(i, claims);
       }
@@ -701,7 +983,7 @@ function createEngine(options = {}) {
     room.claimState = null;
     room.isKongReplacement = false;
 
-    if (room.wall.length === 0) {
+    if (playableWallCount(room) <= 0) {
       finishExhaustiveDraw(room);
       return;
     }
@@ -724,7 +1006,7 @@ function createEngine(options = {}) {
     let best = null;
     for (const [seatIdx, choice] of claimState.submitted.entries()) {
       if (choice.type === 'pass') continue;
-      const candidate = { seat: seatIdx, type: choice.type, choice };
+      const candidate = { seat: seatIdx, type: choice.type, winRank: choice.winRank || 0, choice };
       if (!best || compareClaims(candidate, best, claimState.discarderSeat) < 0) {
         best = candidate;
       }
@@ -735,7 +1017,10 @@ function createEngine(options = {}) {
   function canPendingSeatBeat(claimState, best) {
     for (const [seatIdx, claims] of claimState.eligible.entries()) {
       if (claimState.submitted.has(seatIdx)) continue;
-      if (claims.canWin && compareClaims({ seat: seatIdx, type: 'win' }, best, claimState.discarderSeat) < 0) {
+      if (
+        claims.canWin &&
+        compareClaims({ seat: seatIdx, type: 'win', winRank: claims.winRank || 0 }, best, claimState.discarderSeat) < 0
+      ) {
         return true;
       }
       if (claims.kongOption && compareClaims({ seat: seatIdx, type: 'kong' }, best, claimState.discarderSeat) < 0) {
@@ -789,6 +1074,36 @@ function createEngine(options = {}) {
     if (best.type === 'win') {
       room.isKongReplacement = false;
       room.phase = 'ROUND_END';
+      const isFuzhouQiangjin = Boolean(isFuzhouRoom(room) && best.choice.isQiangjin && room.jinTile);
+      if (isFuzhouQiangjin) {
+        const winningHand = sortTiles([...claimant.hand, room.jinTile]);
+        claimant.hand = winningHand;
+        claimant.drawnTileId = room.jinTile.id;
+        room.jinRobbed = true;
+        const result = {
+          type: 'self_draw',
+          winnerSeat: best.seat,
+          discarderSeat: null,
+          winningTile: cloneTile(room.jinTile),
+          winningHand: winningHand.map(cloneTile),
+          winningMelds: claimant.openMelds.map(cloneMeld),
+        };
+        applyFuzhouWinResult(room, result, {
+          winnerSeat: best.seat,
+          discarderSeat: null,
+          winType: 'self_draw',
+          closedTiles: winningHand,
+          openMelds: claimant.openMelds,
+          isTianhu: false,
+          isQiangjin: true,
+        });
+        room.roundResult = result;
+        recordEvent(room, 'win', best.seat);
+        room.actionSeq += 1;
+        touchActivity(room);
+        return;
+      }
+
       const winningHand = sortTiles([...claimant.hand, discardedTile]);
       const result = {
         type: 'discard_win',
@@ -811,12 +1126,27 @@ function createEngine(options = {}) {
           isKongReplacement: false,
           isLastTile: wasLastTile,
         });
+      } else if (isFuzhouRoom(room)) {
+        applyFuzhouWinResult(room, result, {
+          winnerSeat: best.seat,
+          discarderSeat: discarderSeatIdx,
+          winType: 'discard_win',
+          closedTiles: winningHand,
+          openMelds: claimant.openMelds,
+          isTianhu: false,
+          isQiangjin: false,
+        });
       }
 
       room.roundResult = result;
       recordEvent(room, 'win', best.seat);
       room.actionSeq += 1;
       touchActivity(room);
+      return;
+    }
+
+    if (best.type === 'kong' && isFuzhouRoom(room) && playableWallCount(room) < 2) {
+      advanceAfterNoClaim(room, discarderSeatIdx);
       return;
     }
 
@@ -952,7 +1282,11 @@ function createEngine(options = {}) {
   function validateAndNormalizeClaimDecision(claims, decision) {
     if (!decision || typeof decision !== 'object') return { type: 'pass' };
     if (decision.type === 'win' && claims.canWin) {
-      return { type: 'win' };
+      return {
+        type: 'win',
+        winRank: claims.winRank || 0,
+        isQiangjin: Boolean(claims.isQiangjin),
+      };
     }
     if (decision.type === 'kong' && claims.kongOption) {
       return {
@@ -989,17 +1323,27 @@ function createEngine(options = {}) {
       const seat = room.seats[room.activeSeat];
       if (!seat || !seat.isBot) return;
 
+      const isFirstTurn =
+        room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat;
+      const drawnTile =
+        seat.hand.find((t) => t.id === seat.drawnTileId) ||
+        seat.hand[seat.hand.length - 1] ||
+        null;
+      const isFirstDrawForSeat =
+        !isFirstTurn && seat.discards.length === 0 && room.meldCount === 0 && !room.isKongReplacement;
+      const wallRem = playableWallCount(room);
       const ctx = buildRulesContext(room, seat.seat, {
         winType: 'self_draw',
-        isLastTile: room.wall.length === 0,
+        isLastTile: wallRem <= 0,
         isKongReplacement: room.isKongReplacement,
-        isFirstTurn:
-          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat,
+        isFirstTurn,
+        isFirstDrawForSeat,
+        winningTile: drawnTile,
       });
       const selfActions = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
-        wallRemaining: room.wall.length,
+        wallRemaining: wallRem,
         ctx,
       });
       const selfChoice = chooseSelfAction({
@@ -1010,7 +1354,9 @@ function createEngine(options = {}) {
       });
 
       if (selfChoice && selfChoice.type === 'win' && selfActions.canWin) {
-        finishSelfDrawWin(room, seat);
+        finishSelfDrawWin(room, seat, {
+          isDealerQiangjin: Boolean(selfActions.isDealerQiangjin),
+        });
         onStateChange(room);
         return;
       }
@@ -1058,30 +1404,36 @@ function createEngine(options = {}) {
   function startNewRound(room, { isNewMatch = false } = {}) {
     clearRoomTimers(room);
     const hk = isHkRoom(room);
-    const expectedLen = hk ? TOTAL_TILES_HK : TOTAL_TILES;
+    const fuzhou = isFuzhouRoom(room);
+    const expectedLen = fuzhou ? TOTAL_TILES_FUZHOU : (hk ? TOTAL_TILES_HK : TOTAL_TILES);
     const deck = deckFactory({ ...room.config });
     if (!Array.isArray(deck) || deck.length !== expectedLen) {
       return err('INVALID_STATE', `Deck must contain exactly ${expectedLen} tiles.`);
     }
 
     room.wall = deck.map(cloneTile);
-    if (hk) {
+    if (hk || fuzhou) {
       if (isNewMatch) {
         room.dealerSeat = 0;
         room.roundWind = 0;
         room.roundNumber = 1;
+        room.lianzhuangCount = 0;
         room.matchComplete = false;
         room.advanceOnPlayAgain = false;
+        room.incrementLianzhuangOnPlayAgain = false;
+        const startPts = fuzhou ? FUZHOU_STARTING_POINTS : STARTING_POINTS;
         for (const s of room.seats) {
-          s.score = STARTING_POINTS;
+          s.score = startPts;
         }
       }
     } else {
       room.dealerSeat = randInt(0, 4);
       room.roundWind = 0;
       room.roundNumber = 1;
+      room.lianzhuangCount = 0;
       room.matchComplete = false;
       room.advanceOnPlayAgain = false;
+      room.incrementLianzhuangOnPlayAgain = false;
       for (const s of room.seats) {
         s.score = null;
       }
@@ -1095,6 +1447,9 @@ function createEngine(options = {}) {
     room.isKongReplacement = false;
     room.discardCount = 0;
     room.meldCount = 0;
+    room.jinTile = null;
+    room.jinRobbed = false;
+    room.incrementLianzhuangOnPlayAgain = false;
 
     for (const s of room.seats) {
       s.hand = [];
@@ -1102,9 +1457,11 @@ function createEngine(options = {}) {
       s.openMelds = [];
       s.discards = [];
       s.flowers = [];
+      s.discardedJin = false;
     }
 
-    for (let i = 0; i < 13; i += 1) {
+    const dealCount = fuzhou ? FUZHOU_HAND_SIZE : 13;
+    for (let i = 0; i < dealCount; i += 1) {
       for (let offset = 0; offset < 4; offset += 1) {
         const seatIdx = (room.dealerSeat + offset) % 4;
         const tile = room.wall.shift();
@@ -1112,7 +1469,56 @@ function createEngine(options = {}) {
       }
     }
 
-    if (hk) {
+    if (fuzhou) {
+      // Replace all honors & flowers/seasons in initial 16-tile hands starting from dealer.
+      for (let offset = 0; offset < 4; offset += 1) {
+        const seat = room.seats[(room.dealerSeat + offset) % 4];
+        const kept = [];
+        let bonusCount = 0;
+        for (const tile of seat.hand) {
+          if (isFuzhouBonusTile(tile)) {
+            seat.flowers.push(tile);
+            bonusCount += 1;
+          } else {
+            kept.push(tile);
+          }
+        }
+        seat.hand = kept;
+        for (let b = 0; b < bonusCount; b += 1) {
+          let rep = null;
+          while (room.wall.length > 0) {
+            const candidate = room.wall.pop();
+            if (isFuzhouBonusTile(candidate)) {
+              seat.flowers.push(candidate);
+              continue;
+            }
+            rep = candidate;
+            break;
+          }
+          if (!rep) {
+            finishExhaustiveDraw(room);
+            return { ok: true };
+          }
+          seat.hand.push(rep);
+        }
+      }
+
+      // Open the Jin (開金): flip from tail; any bonus tiles flipped go to dealer.
+      const dealerSeatObj = room.seats[room.dealerSeat];
+      while (room.wall.length > 0) {
+        const flipped = room.wall.pop();
+        if (isFuzhouBonusTile(flipped)) {
+          dealerSeatObj.flowers.push(flipped);
+          continue;
+        }
+        room.jinTile = flipped;
+        break;
+      }
+      if (!room.jinTile) {
+        finishExhaustiveDraw(room);
+        return { ok: true };
+      }
+    } else if (hk) {
       // Replace any bonus tiles in each initial 13-tile hand starting from dealer.
       for (let offset = 0; offset < 4; offset += 1) {
         const seat = room.seats[(room.dealerSeat + offset) % 4];
@@ -1161,21 +1567,32 @@ function createEngine(options = {}) {
     if (!seat) return createEmptyActions();
 
     if (room.phase === 'AWAIT_DISCARD' && room.activeSeat === seatIndex) {
+      const isFirstTurn =
+        room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seatIndex === room.dealerSeat;
+      const drawnTile =
+        seat.hand.find((t) => t.id === seat.drawnTileId) ||
+        seat.hand[seat.hand.length - 1] ||
+        null;
+      const isFirstDrawForSeat =
+        !isFirstTurn && seat.discards.length === 0 && room.meldCount === 0 && !room.isKongReplacement;
+      const wallRem = playableWallCount(room);
       const ctx = buildRulesContext(room, seatIndex, {
         winType: 'self_draw',
-        isLastTile: room.wall.length === 0,
+        isLastTile: wallRem <= 0,
         isKongReplacement: room.isKongReplacement,
-        isFirstTurn:
-          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seatIndex === room.dealerSeat,
+        isFirstTurn,
+        isFirstDrawForSeat,
+        winningTile: drawnTile,
       });
       const self = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
-        wallRemaining: room.wall.length,
+        wallRemaining: wallRem,
         ctx,
       });
       return {
         canWin: Boolean(self.canWin),
+        winKind: self.winKind || null,
         canPong: false,
         canPass: false,
         kongOptions: self.kongOptions.map(cloneKongOption),
@@ -1192,6 +1609,7 @@ function createEngine(options = {}) {
       const claims = room.claimState.eligible.get(seatIndex);
       return {
         canWin: Boolean(claims.canWin),
+        winKind: claims.winKind || (claims.isQiangjin ? 'qiangjin' : null),
         canPong: Boolean(claims.canPong),
         canPass: true,
         kongOptions: claims.kongOption ? [cloneKongOption(claims.kongOption)] : [],
@@ -1205,6 +1623,11 @@ function createEngine(options = {}) {
   function buildSnapshotForSeat(room, seatIndex) {
     const mySeat = isValidSeat(seatIndex) ? room.seats[seatIndex] : null;
     const hk = isHkRoom(room);
+    const fuzhou = isFuzhouRoom(room);
+    const scored = hk || fuzhou;
+    const reservedWallCount = fuzhou
+      ? computeReservedWallCount(room.seats, Boolean(room.jinTile))
+      : 0;
     return {
       roomCode: room.code,
       phase: room.phase,
@@ -1215,12 +1638,22 @@ function createEngine(options = {}) {
         roundNumber: hk ? room.roundNumber : null,
         dealerSeat: room.dealerSeat,
         matchComplete: hk ? Boolean(room.matchComplete) : false,
+        lianzhuangCount: fuzhou ? (room.lianzhuangCount || 0) : 0,
       },
+      fuzhou: fuzhou
+        ? {
+            jinTile: room.jinTile ? cloneTile(room.jinTile) : null,
+            jinIndex: room.jinTile ? room.jinTile.index : -1,
+            jinRobbed: Boolean(room.jinRobbed),
+            reservedWallCount,
+            lianzhuangCount: room.lianzhuangCount || 0,
+          }
+        : null,
       mySeat: seatIndex,
       isHost: isHostSeat(room, mySeat),
       dealerSeat: room.dealerSeat,
       activeSeat: room.activeSeat,
-      wallCount: room.wall.length,
+      wallCount: playableWallCount(room),
       claimDeadlineMs:
         room.phase === 'CLAIM_WINDOW' && room.claimState ? room.claimState.deadlineMs : null,
       serverNowMs: now(),
@@ -1242,8 +1675,9 @@ function createEngine(options = {}) {
             openMelds: [],
             discards: [],
             seatWind,
-            score: hk ? STARTING_POINTS : null,
+            score: scored ? (fuzhou ? FUZHOU_STARTING_POINTS : STARTING_POINTS) : null,
             flowers: [],
+            discardedJin: false,
           };
         }
         return {
@@ -1257,8 +1691,9 @@ function createEngine(options = {}) {
           openMelds: s.openMelds.map(cloneMeld),
           discards: s.discards.map(cloneTile),
           seatWind,
-          score: hk ? s.score : null,
+          score: scored ? s.score : null,
           flowers: s.flowers.map(cloneTile),
+          discardedJin: fuzhou ? Boolean(s.discardedJin) : false,
         };
       }),
       hand: mySeat ? sortTiles(mySeat.hand).map(cloneTile) : [],
@@ -1274,6 +1709,19 @@ function createEngine(options = {}) {
               roundWind: room.roundWind,
               minFan: room.config.minFan,
               maxFan: room.config.maxFan,
+            })
+          : null,
+      fuzhouLive:
+        fuzhou && mySeat && room.phase !== 'LOBBY'
+          ? evaluateLiveFuzhouStatus({
+              closedTiles: mySeat.hand,
+              openMelds: mySeat.openMelds,
+              flowers: mySeat.flowers,
+              jinIndex: room.jinTile ? room.jinTile.index : -1,
+              isDealer: seatIndex === room.dealerSeat,
+              lianzhuangCount: room.lianzhuangCount || 0,
+              hasDiscardedJin: Boolean(mySeat.discardedJin),
+              reservedWallCount,
             })
           : null,
       claimSubmitted: Boolean(
@@ -1317,11 +1765,15 @@ function createEngine(options = {}) {
       dealerSeat: 0,
       roundWind: 0,
       roundNumber: 1,
+      lianzhuangCount: 0,
       matchComplete: false,
       advanceOnPlayAgain: false,
+      incrementLianzhuangOnPlayAgain: false,
       isKongReplacement: false,
       discardCount: 0,
       meldCount: 0,
+      jinTile: null,
+      jinRobbed: false,
       activeSeat: 0,
       wall: [],
       seats: [
@@ -1337,6 +1789,7 @@ function createEngine(options = {}) {
           openMelds: [],
           discards: [],
           flowers: [],
+          discardedJin: false,
           score: null,
         },
         null,
@@ -1440,7 +1893,8 @@ function createEngine(options = {}) {
       openMelds: [],
       discards: [],
       flowers: [],
-      score: isHkRoom(room) ? STARTING_POINTS : null,
+      discardedJin: false,
+      score: isScoredRoom(room) ? (isFuzhouRoom(room) ? FUZHOU_STARTING_POINTS : STARTING_POINTS) : null,
     };
     socketToRoom.set(socketId, code);
     updateNoHumansSince(room);
@@ -1486,7 +1940,10 @@ function createEngine(options = {}) {
     };
     room.rulesId = nextVariant;
     for (const s of room.seats) {
-      if (s) s.score = nextVariant === 'hk-old-style' ? STARTING_POINTS : null;
+      if (!s) continue;
+      if (nextVariant === 'hk-old-style') s.score = STARTING_POINTS;
+      else if (nextVariant === 'fuzhou') s.score = FUZHOU_STARTING_POINTS;
+      else s.score = null;
     }
     touchActivity(room);
     return { ok: true, config: { ...room.config }, room };
@@ -1569,7 +2026,8 @@ function createEngine(options = {}) {
       openMelds: [],
       discards: [],
       flowers: [],
-      score: isHkRoom(room) ? STARTING_POINTS : null,
+      discardedJin: false,
+      score: isScoredRoom(room) ? (isFuzhouRoom(room) ? FUZHOU_STARTING_POINTS : STARTING_POINTS) : null,
     };
     touchActivity(room);
     return { ok: true, room };
@@ -1669,6 +2127,14 @@ function createEngine(options = {}) {
         room.roundWind += 1;
       }
       room.advanceOnPlayAgain = false;
+    } else if (isFuzhouRoom(room) && room.advanceOnPlayAgain) {
+      room.dealerSeat = (room.dealerSeat + 1) % 4;
+      room.lianzhuangCount = 0;
+      room.advanceOnPlayAgain = false;
+      room.incrementLianzhuangOnPlayAgain = false;
+    } else if (isFuzhouRoom(room) && room.incrementLianzhuangOnPlayAgain) {
+      room.lianzhuangCount += 1;
+      room.incrementLianzhuangOnPlayAgain = false;
     }
 
     const res = startNewRound(room, { isNewMatch: false });
@@ -1708,11 +2174,15 @@ function createEngine(options = {}) {
     room.dealerSeat = 0;
     room.roundWind = 0;
     room.roundNumber = 1;
+    room.lianzhuangCount = 0;
     room.matchComplete = false;
     room.advanceOnPlayAgain = false;
+    room.incrementLianzhuangOnPlayAgain = false;
     room.isKongReplacement = false;
     room.discardCount = 0;
     room.meldCount = 0;
+    room.jinTile = null;
+    room.jinRobbed = false;
     for (const s of room.seats) {
       if (!s) continue;
       s.hand = [];
@@ -1720,7 +2190,8 @@ function createEngine(options = {}) {
       s.openMelds = [];
       s.discards = [];
       s.flowers = [];
-      s.score = isHkRoom(room) ? STARTING_POINTS : null;
+      s.discardedJin = false;
+      s.score = isScoredRoom(room) ? (isFuzhouRoom(room) ? FUZHOU_STARTING_POINTS : STARTING_POINTS) : null;
     }
     room.actionSeq += 1;
     touchActivity(room);
@@ -1766,17 +2237,27 @@ function createEngine(options = {}) {
       if (room.activeSeat !== seat.seat) {
         return err('NOT_YOUR_TURN', 'It is not your turn.');
       }
+      const isFirstTurn =
+        room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat;
+      const drawnTile =
+        seat.hand.find((t) => t.id === seat.drawnTileId) ||
+        seat.hand[seat.hand.length - 1] ||
+        null;
+      const isFirstDrawForSeat =
+        !isFirstTurn && seat.discards.length === 0 && room.meldCount === 0 && !room.isKongReplacement;
+      const wallRem = playableWallCount(room);
       const rulesCtx = buildRulesContext(room, seat.seat, {
         winType: 'self_draw',
-        isLastTile: room.wall.length === 0,
+        isLastTile: wallRem <= 0,
         isKongReplacement: room.isKongReplacement,
-        isFirstTurn:
-          room.discardCount === 0 && room.meldCount === 0 && !room.isKongReplacement && seat.seat === room.dealerSeat,
+        isFirstTurn,
+        isFirstDrawForSeat,
+        winningTile: drawnTile,
       });
       const self = getSelfActions({
         handTiles: seat.hand,
         openMelds: seat.openMelds,
-        wallRemaining: room.wall.length,
+        wallRemaining: wallRem,
         ctx: rulesCtx,
       });
 
@@ -1784,7 +2265,9 @@ function createEngine(options = {}) {
         if (!self.canWin) {
           return err('INVALID_ACTION', 'Winning hand not available.');
         }
-        finishSelfDrawWin(room, seat);
+        finishSelfDrawWin(room, seat, {
+          isDealerQiangjin: Boolean(self.isDealerQiangjin),
+        });
         return { ok: true, room };
       }
 
@@ -1818,7 +2301,11 @@ function createEngine(options = {}) {
         choice = { type: 'pass' };
       } else if (type === 'win') {
         if (!claims.canWin) return err('INVALID_ACTION', 'Win claim is not available.');
-        choice = { type: 'win' };
+        choice = {
+          type: 'win',
+          winRank: claims.winRank || 0,
+          isQiangjin: Boolean(claims.isQiangjin),
+        };
       } else if (type === 'pong') {
         if (!claims.canPong) return err('INVALID_ACTION', 'Pong claim is not available.');
         choice = { type: 'pong' };

@@ -395,7 +395,7 @@ describe('game/rules', () => {
 
   describe('hk-old-style variant seam', () => {
     it('exports HK variant constants', () => {
-      assert.deepEqual(VALID_VARIANTS, ['barebones-v1', 'hk-old-style']);
+      assert.deepEqual(VALID_VARIANTS, ['barebones-v1', 'hk-old-style', 'fuzhou']);
       assert.deepEqual(DEFAULT_HK_CONFIG, { variant: 'hk-old-style', minFan: 3, maxFan: 10 });
       assert.deepEqual(HK_MIN_FAN_OPTIONS, [0, 1, 2, 3, 4, 5]);
       assert.deepEqual(HK_MAX_FAN_OPTIONS, [8, 10, 13]);

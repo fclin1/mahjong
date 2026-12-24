@@ -43,6 +43,7 @@
     lobbyRulesHost: $('lobby-rules-host'),
     variantBarebonesBtn: $('variant-barebones-btn'),
     variantHkBtn: $('variant-hk-btn'),
+    variantFuzhouBtn: $('variant-fuzhou-btn'),
     lobbyHkOptions: $('lobby-hk-options'),
     hkMinFanSelect: $('hk-min-fan-select'),
     hkMaxFanSelect: $('hk-max-fan-select'),
@@ -75,6 +76,9 @@
     tableLeaveBtn: $('table-leave-btn'),
 
     wallCount: $('wall-count'),
+    fuzhouJinBox: $('fuzhou-jin-box'),
+    fuzhouJinLabel: $('fuzhou-jin-label'),
+    fuzhouJinSlot: $('fuzhou-jin-slot'),
     lastDiscardSlot: $('last-discard-slot'),
     claimTimer: $('claim-timer'),
     claimTimerLabel: $('claim-timer-label'),
@@ -151,10 +155,12 @@
     settingsFanTrackerToggle: $('settings-fan-tracker-toggle'),
 
     hkFanTracker: $('hk-fan-tracker'),
+    ftTitle: $('ft-title'),
     ftTotal: $('ft-total'),
     ftList: $('ft-list'),
 
     hkGuideModal: $('hk-guide-modal'),
+    hkGuideBadge: $('hk-guide-badge'),
     hkGuideActiveRules: $('hk-guide-active-rules'),
     hkGuideCloseBtn: $('hk-guide-close-btn'),
     hkGuideBody: $('hk-guide-body'),
@@ -186,6 +192,7 @@
     roundEndHand: $('round-end-hand'),
     roundEndWinningTile: $('round-end-winning-tile'),
     roundEndHkSection: $('round-end-hk-section'),
+    roundEndHkTitle: $('round-end-hk-title'),
     roundEndFanTotal: $('round-end-fan-total'),
     roundEndFanList: $('round-end-fan-list'),
     roundEndDeltasSection: $('round-end-deltas-section'),
@@ -225,6 +232,8 @@
     lobbyBusy: false,
     hkGuideData: null,
     hkGuideLoading: false,
+    fuzhouGuideData: null,
+    fuzhouGuideLoading: false,
     dealWaveActive: false,
     gameStartTimer: null,
     pendingNewFlowerIds: new Set(),
@@ -387,10 +396,13 @@
     el.returnLobbyBtn.disabled = true;
     el.variantBarebonesBtn.disabled = true;
     el.variantHkBtn.disabled = true;
+    if (el.variantFuzhouBtn) el.variantFuzhouBtn.disabled = true;
     el.hkMinFanSelect.disabled = true;
     el.hkMaxFanSelect.disabled = true;
     el.comboPicker.classList.add('hidden');
     renderActionBar();
+    el.btnWin.textContent = 'Win';
+    el.btnWin.classList.remove('is-qiangjin');
     renderHand();
   }
 
@@ -472,7 +484,7 @@
 
   function updateFanTrackerToggleUI() {
     if (el.settingsFanTrackerRow) {
-      const showRow = !app.state || isHkMode(app.state);
+      const showRow = !app.state || isScoredMode(app.state);
       el.settingsFanTrackerRow.classList.toggle('hidden', !showRow);
     }
     const btn = el.settingsFanTrackerToggle;
@@ -480,7 +492,7 @@
     const on = Boolean(app.showFanTracker);
     btn.textContent = on ? 'On' : 'Off';
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.setAttribute('aria-label', on ? 'Hide HK fan tracker' : 'Show HK fan tracker');
+    btn.setAttribute('aria-label', on ? 'Hide live tracker' : 'Show live tracker');
     btn.classList.toggle('btn-secondary', on);
     btn.classList.toggle('btn-ghost', !on);
   }
@@ -495,16 +507,81 @@
   function renderFanTracker() {
     if (!el.hkFanTracker || !el.ftTotal || !el.ftList) return;
     const state = app.state;
+    const hkActive = isHkMode(state);
+    const fuzhouActive = isFuzhouMode(state);
+
+    if (fuzhouActive) {
+      const live = state && state.fuzhouLive;
+      const visible = Boolean(state.phase !== 'LOBBY' && app.showFanTracker && live);
+      el.hkFanTracker.classList.toggle('hidden', !visible);
+      el.hkFanTracker.classList.toggle('is-fuzhou', visible);
+      if (!visible) return;
+
+      if (el.ftTitle) el.ftTitle.textContent = 'Fuzhou';
+      el.ftTotal.textContent = `Base ${live.currentBase}`;
+      el.ftTotal.classList.remove('is-met', 'is-limit');
+
+      clearChildren(el.ftList);
+      if (live.hasDiscardedJin) {
+        const warn = makeEl('li', 'ft-item is-warn is-full');
+        warn.appendChild(makeEl('span', 'ft-name', 'Self-draw only'));
+        warn.appendChild(makeEl('span', 'ft-fan', '打金'));
+        el.ftList.appendChild(warn);
+      }
+      const addRow = (name, val, locked = true, extraClass = '') => {
+        const cls = `ft-item ${locked ? 'is-locked' : 'is-hint'}${extraClass ? ` ${extraClass}` : ''}`;
+        const li = makeEl('li', cls);
+        li.title = name;
+        li.appendChild(makeEl('span', 'ft-name', name));
+        li.appendChild(makeEl('span', 'ft-fan', val));
+        el.ftList.appendChild(li);
+      };
+      const basePts = typeof live.basePoints === 'number' ? live.basePoints : 3;
+      addRow('Base', `+${basePts}`, true);
+      addRow('Jin', `+${live.jinCount}`, live.jinCount > 0);
+      const bonusTags = [];
+      if (live.honorQuads > 0) bonusTags.push(`${live.honorQuads} quad`);
+      if (live.allFlowers) bonusTags.push('all flowers');
+      if (live.allSeasons) bonusTags.push('all seasons');
+      const bonusName = bonusTags.length > 0
+        ? `Bonus (${live.flowerCount}: ${bonusTags.join(', ')})`
+        : `Bonus (${live.flowerCount})`;
+      addRow(
+        bonusName,
+        `+${live.flowerPoints}`,
+        live.flowerPoints > 0,
+        bonusTags.length > 0 ? 'is-full' : ''
+      );
+      const totalKongs = (live.openKongs || 0) + (live.concealedKongs || 0);
+      if (totalKongs > 0) {
+        addRow(`Kongs (${totalKongs})`, `+${(live.openKongs || 0) + (live.concealedKongs || 0) * 2}`, true);
+      }
+      if (live.lianzhuangBonus > 0) {
+        addRow('Streak', `+${live.lianzhuangBonus}`, true);
+      }
+      if (typeof live.reservedWallCount === 'number') {
+        const meta = makeEl('li', 'ft-item is-meta is-full');
+        meta.appendChild(makeEl('span', 'ft-name', 'Dead wall'));
+        meta.appendChild(makeEl('span', 'ft-meta-val', `${live.reservedWallCount} tiles`));
+        el.ftList.appendChild(meta);
+      }
+      return;
+    }
+
+    el.hkFanTracker.classList.remove('is-fuzhou');
+
     const live = state && state.hkLiveFan;
     const visible = Boolean(
       state &&
-        isHkMode(state) &&
+        hkActive &&
         state.phase !== 'LOBBY' &&
         app.showFanTracker &&
         live
     );
     el.hkFanTracker.classList.toggle('hidden', !visible);
     if (!visible) return;
+
+    if (el.ftTitle) el.ftTitle.textContent = 'Fan';
 
     const lockedFan = typeof live.lockedFan === 'number' ? live.lockedFan : 0;
     const minFan = typeof live.minFan === 'number' ? live.minFan : 3;
@@ -630,8 +707,21 @@
     return Boolean(state && state.config && state.config.variant === 'hk-old-style');
   }
 
+  function isFuzhouMode(state) {
+    return Boolean(state && state.config && state.config.variant === 'fuzhou');
+  }
+
+  function isScoredMode(state) {
+    return isHkMode(state) || isFuzhouMode(state);
+  }
+
+  function getFuzhouJinIndex(state) {
+    if (!isFuzhouMode(state) || !state.fuzhou) return -1;
+    return typeof state.fuzhou.jinIndex === 'number' ? state.fuzhou.jinIndex : -1;
+  }
+
   function displayWindIndex(seatInfo, state) {
-    if (isHkMode(state) && seatInfo && typeof seatInfo.seatWind === 'number') {
+    if (isScoredMode(state) && seatInfo && typeof seatInfo.seatWind === 'number') {
       return seatInfo.seatWind;
     }
     return seatInfo && typeof seatInfo.seat === 'number' ? seatInfo.seat : 0;
@@ -643,8 +733,11 @@
   }
 
   function formatRulesSummary(config) {
-    if (!config || config.variant !== 'hk-old-style') {
+    if (!config || config.variant === 'barebones-v1') {
       return 'Barebones (136 tiles)';
+    }
+    if (config.variant === 'fuzhou') {
+      return 'Fuzhou · 16-tile · Jin wildcard';
     }
     const minFan = typeof config.minFan === 'number' ? config.minFan : 3;
     const maxFan = typeof config.maxFan === 'number' ? config.maxFan : 10;
@@ -758,7 +851,7 @@
     if (seatInfo.occupied) nameEl.title = seatInfo.name;
     frag.appendChild(nameEl);
 
-    if (isHkMode(state) && typeof seatInfo.score === 'number') {
+    if (isScoredMode(state) && typeof seatInfo.score === 'number') {
       const scorePill = makeEl(
         'span',
         seatInfo.score < 0 ? 'score-pill is-negative' : 'score-pill',
@@ -766,6 +859,12 @@
       );
       scorePill.title = `${seatInfo.score} points`;
       frag.appendChild(scorePill);
+    }
+
+    if (isFuzhouMode(state) && seatInfo.discardedJin) {
+      const jinOut = makeEl('span', 'tag tag-jin-out', 'Jin Out');
+      jinOut.title = 'Discarded a Jin — self-draw wins only';
+      frag.appendChild(jinOut);
     }
 
     if (seatInfo.isBot) {
@@ -845,15 +944,22 @@
     // Variant Picker (host controls vs guest summary pill)
     const config = state.config || { variant: 'barebones-v1', minFan: 3, maxFan: 10 };
     const hkSelected = config.variant === 'hk-old-style';
+    const fuzhouSelected = config.variant === 'fuzhou';
+    const barebonesSelected = !hkSelected && !fuzhouSelected;
     el.lobbyRulesHost.classList.toggle('hidden', !state.isHost);
     el.lobbyRulesGuest.classList.toggle('hidden', Boolean(state.isHost));
     el.lobbyRulesSummary.textContent = formatRulesSummary(config);
 
     if (state.isHost) {
-      el.variantBarebonesBtn.classList.toggle('is-active', !hkSelected);
-      el.variantBarebonesBtn.setAttribute('aria-checked', hkSelected ? 'false' : 'true');
+      el.variantBarebonesBtn.classList.toggle('is-active', barebonesSelected);
+      el.variantBarebonesBtn.setAttribute('aria-checked', barebonesSelected ? 'true' : 'false');
       el.variantHkBtn.classList.toggle('is-active', hkSelected);
       el.variantHkBtn.setAttribute('aria-checked', hkSelected ? 'true' : 'false');
+      if (el.variantFuzhouBtn) {
+        el.variantFuzhouBtn.classList.toggle('is-active', fuzhouSelected);
+        el.variantFuzhouBtn.setAttribute('aria-checked', fuzhouSelected ? 'true' : 'false');
+        el.variantFuzhouBtn.disabled = app.superseded;
+      }
       el.variantBarebonesBtn.disabled = app.superseded;
       el.variantHkBtn.disabled = app.superseded;
       el.lobbyHkOptions.classList.toggle('hidden', !hkSelected);
@@ -963,8 +1069,14 @@
     el.tablePhaseLabel.textContent = phaseLabels[state.phase] || state.phase;
 
     const hkActive = isHkMode(state);
-    el.hkRoundPill.classList.toggle('hidden', !hkActive);
-    el.hkGuideBtn.classList.toggle('hidden', !hkActive);
+    const fuzhouActive = isFuzhouMode(state);
+    const scoredActive = hkActive || fuzhouActive;
+    const jinIndex = getFuzhouJinIndex(state);
+
+    el.tableView.classList.toggle('is-fuzhou', fuzhouActive);
+    el.hkRoundPill.classList.toggle('hidden', !scoredActive);
+    el.hkRoundPill.classList.toggle('is-fuzhou', fuzhouActive);
+    el.hkGuideBtn.classList.toggle('hidden', !scoredActive);
     if (hkActive) {
       const m = state.match || {};
       const rw = roundWindFullName(m.roundWind);
@@ -972,6 +1084,13 @@
       const minF = state.config && typeof state.config.minFan === 'number' ? state.config.minFan : 3;
       const maxF = state.config && typeof state.config.maxFan === 'number' ? state.config.maxFan : 10;
       el.hkRoundLabel.textContent = `${rw} ${rn} · ${minF}–${maxF}F`;
+    } else if (fuzhouActive) {
+      const fz = state.fuzhou || {};
+      const jinLabel = fz.jinTile ? fz.jinTile.label : '—';
+      const lz = typeof fz.lianzhuangCount === 'number' ? fz.lianzhuangCount : 0;
+      el.hkRoundLabel.textContent = lz > 0
+        ? `Fuzhou · 金 ${jinLabel} · 連莊×${lz}`
+        : `Fuzhou · 金 ${jinLabel}`;
     } else if (isHkGuideOpen()) {
       closeHkGuide();
     }
@@ -1005,11 +1124,11 @@
       clearChildren(header);
       header.appendChild(buildSeatHeader(seatInfo, state, rel.key));
 
-      // Bonus Flower/Season strip (HK mode only)
+      // Bonus Flower/Season/Honor strip (HK & Fuzhou modes)
       const flowersWrap = el.flowers[rel.key];
       if (flowersWrap) {
         clearChildren(flowersWrap);
-        const seatFlowers = hkActive && seatInfo && Array.isArray(seatInfo.flowers) ? seatInfo.flowers : [];
+        const seatFlowers = scoredActive && seatInfo && Array.isArray(seatInfo.flowers) ? seatInfo.flowers : [];
         flowersWrap.classList.toggle('hidden', seatFlowers.length === 0);
         for (const flowerTile of seatFlowers) {
           const fNode = renderTileNode(flowerTile, { mini: true });
@@ -1053,19 +1172,55 @@
             : null;
         for (const tile of seatInfo.discards) {
           const isLatest = lastTileId !== null && tile.id === lastTileId;
-          riverWrap.appendChild(
-            renderTileNode(tile, { mini: true, latest: isLatest })
-          );
+          const tileNode = renderTileNode(tile, { mini: true, latest: isLatest });
+          if (fuzhouActive && jinIndex >= 0 && tile.index === jinIndex) {
+            tileNode.classList.add('is-jin');
+          }
+          riverWrap.appendChild(tileNode);
         }
+      }
+    }
+
+    // Center hub Fuzhou Jin indicator
+    if (el.fuzhouJinBox && el.fuzhouJinSlot) {
+      el.fuzhouJinBox.classList.toggle('hidden', !fuzhouActive);
+      if (fuzhouActive) {
+        const jinTile = state.fuzhou && state.fuzhou.jinTile;
+        const jinRobbed = Boolean(state.fuzhou && state.fuzhou.jinRobbed);
+        el.fuzhouJinBox.classList.toggle('is-robbed', jinRobbed);
+        el.fuzhouJinSlot.classList.toggle('is-robbed', jinRobbed);
+        if (el.fuzhouJinLabel) {
+          el.fuzhouJinLabel.textContent = jinRobbed ? 'ROBBED' : 'JIN 金';
+        }
+        clearChildren(el.fuzhouJinSlot);
+        if (jinTile) {
+          const jNode = renderTileNode(jinTile, {});
+          jNode.classList.add('is-jin');
+          if (jinRobbed) jNode.classList.add('is-robbed');
+          jNode.title = jinRobbed
+            ? `Jin wildcard robbed: ${jinTile.label}`
+            : `Jin wildcard: ${jinTile.label}`;
+          el.fuzhouJinSlot.setAttribute('aria-label', jNode.title);
+          el.fuzhouJinSlot.appendChild(jNode);
+        } else {
+          el.fuzhouJinSlot.setAttribute('aria-label', 'Jin wildcard tile');
+          el.fuzhouJinSlot.appendChild(makeEl('span', 'empty-slot-dash', '—'));
+        }
+      } else {
+        el.fuzhouJinBox.classList.remove('is-robbed');
+        el.fuzhouJinSlot.classList.remove('is-robbed');
+        if (el.fuzhouJinLabel) el.fuzhouJinLabel.textContent = 'JIN 金';
       }
     }
 
     // Center hub last discard preview
     clearChildren(el.lastDiscardSlot);
     if (state.lastDiscard && state.lastDiscard.tile) {
-      el.lastDiscardSlot.appendChild(
-        renderTileNode(state.lastDiscard.tile, { latest: true })
-      );
+      const ldNode = renderTileNode(state.lastDiscard.tile, { latest: true });
+      if (fuzhouActive && jinIndex >= 0 && state.lastDiscard.tile.index === jinIndex) {
+        ldNode.classList.add('is-jin');
+      }
+      el.lastDiscardSlot.appendChild(ldNode);
     } else {
       el.lastDiscardSlot.appendChild(makeEl('span', 'empty-slot-dash', '—'));
     }
@@ -1133,7 +1288,10 @@
     const kongOptions = Array.isArray(avail.kongOptions) ? avail.kongOptions : [];
     const chiOptions = Array.isArray(avail.chiOptions) ? avail.chiOptions : [];
 
+    const isQiangjin = Boolean(isFuzhouMode(state) && avail.canWin && avail.winKind === 'qiangjin');
     el.btnWin.disabled = !(enabled && avail.canWin);
+    el.btnWin.textContent = isQiangjin ? 'Qiangjin' : 'Win';
+    el.btnWin.classList.toggle('is-qiangjin', isQiangjin);
     el.btnKong.disabled = !(enabled && kongOptions.length > 0);
     el.btnPong.disabled = !(enabled && avail.canPong);
     el.btnChi.disabled = !(enabled && chiOptions.length > 0);
@@ -1291,6 +1449,17 @@
       if (el.gsGlyph) el.gsGlyph.textContent = match.roundWind === 'S' ? '南' : '東';
       if (el.gsTitle) el.gsTitle.textContent = `${rw} ${rn}`;
       if (el.gsSubtitle) el.gsSubtitle.textContent = `${minF}–${maxF}F · 144 Tiles · ${dealerTag}`;
+    } else if (isFuzhouMode(state)) {
+      const fz = state.fuzhou || {};
+      const jinLabel = fz.jinTile ? fz.jinTile.label : '—';
+      const lz = typeof fz.lianzhuangCount === 'number' ? fz.lianzhuangCount : 0;
+      if (el.gsGlyph) el.gsGlyph.textContent = '金';
+      if (el.gsTitle) el.gsTitle.textContent = prevPhase === 'ROUND_END' ? 'New Hand' : 'Fuzhou';
+      if (el.gsSubtitle) {
+        el.gsSubtitle.textContent = lz > 0
+          ? `144 Tiles · Jin ${jinLabel} · Streak ×${lz} · ${dealerTag}`
+          : `144 Tiles · Jin ${jinLabel} · ${dealerTag}`;
+      }
     } else {
       if (el.gsGlyph) el.gsGlyph.textContent = '東';
       if (el.gsTitle) el.gsTitle.textContent = prevPhase === 'ROUND_END' ? 'New Hand' : 'Game Start';
@@ -1331,16 +1500,19 @@
 
     const hasFlower = newFlowers.some((t) => t.suit === 'flower');
     const hasSeason = newFlowers.some((t) => t.suit === 'season');
-    const isMixed = hasFlower && hasSeason;
-    const isSeasonOnly = hasSeason && !hasFlower;
+    const hasHonor = newFlowers.some((t) => t.suit === 'wind' || t.suit === 'dragon');
+    const isMixed = (hasFlower ? 1 : 0) + (hasSeason ? 1 : 0) + (hasHonor ? 1 : 0) > 1;
+    const isSeasonOnly = hasSeason && !hasFlower && !hasHonor;
+    const isHonorOnly = hasHonor && !hasFlower && !hasSeason;
 
     if (el.fdStage) {
       el.fdStage.classList.toggle('is-season', isSeasonOnly);
+      el.fdStage.classList.toggle('is-honor', isHonorOnly);
       el.fdStage.classList.toggle('is-mixed', isMixed);
     }
 
     if (el.fdBadge) {
-      const base = isMixed ? 'Bonus Tiles' : (isSeasonOnly ? 'Season' : 'Flower');
+      const base = isMixed ? 'Bonus Tiles' : (hasHonor ? 'Honor Bonus' : (isSeasonOnly ? 'Season' : 'Flower'));
       el.fdBadge.textContent = newFlowers.length > 1 ? `${base} ×${newFlowers.length}` : base;
     }
 
@@ -1405,14 +1577,20 @@
     app.dealWaveActive = false;
     app.pendingBonusRedraw = false;
 
+    const jinIndex = getFuzhouJinIndex(state);
     for (let i = 0; i < ordered.length; i++) {
       const tile = ordered[i];
       const isSelected = app.selectedTileId === tile.id;
       const isDrawn = drawnTile !== null && tile.id === drawnTile.id;
+      const isJin = jinIndex >= 0 && tile.index === jinIndex;
       const node = renderTileNode(tile, {
         selected: isSelected,
         clickable: !app.superseded,
       });
+      if (isJin) {
+        node.classList.add('is-jin');
+        node.title = `${tile.label} (Jin wildcard)`;
+      }
 
       if (runDealWave) {
         const baseDelay = isDrawn ? 280 + i * 32 + 70 : 280 + i * 32;
@@ -1430,11 +1608,15 @@
       node.setAttribute('role', 'button');
       node.setAttribute('tabindex', app.superseded ? '-1' : '0');
       node.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      const descParts = [tile.label];
+      if (isJin) descParts.push('(Jin wildcard)');
+      if (isDrawn) descParts.push('(drawn)');
+      const baseLabel = descParts.join(' ');
       node.setAttribute(
         'aria-label',
         canDiscard
-          ? `${tile.label}${isDrawn ? ' (drawn)' : ''}${isSelected ? ' — click or press Enter again to discard' : ''}`
-          : `${tile.label}${isDrawn ? ' (drawn)' : ''}`
+          ? `${baseLabel}${isSelected ? ' — click or press Enter again to discard' : ''}`
+          : baseLabel
       );
 
       node.addEventListener('pointerenter', () => {
@@ -1607,7 +1789,9 @@
     const result = state.roundResult;
     const isSelfDraw = result.type === 'self_draw';
     const hkActive = isHkMode(state);
+    const fuzhouActive = isFuzhouMode(state);
     const hkScore = hkActive && result.hkScore ? result.hkScore : null;
+    const fzScore = fuzhouActive && result.fuzhouScore ? result.fuzhouScore : null;
     const seats = Array.isArray(state.seats) ? state.seats : [];
     const winnerSeat = typeof result.winnerSeat === 'number' ? result.winnerSeat : null;
     const discarderSeat = typeof result.discarderSeat === 'number' ? result.discarderSeat : null;
@@ -1621,7 +1805,9 @@
 
     if (el.winGlyph) {
       if (isDiscarder) {
-        el.winGlyph.textContent = hkActive ? '出衝' : '胡';
+        el.winGlyph.textContent = hkActive ? '出衝' : (fuzhouActive ? '放胡' : '胡');
+      } else if (fzScore && fzScore.winZh) {
+        el.winGlyph.textContent = fzScore.winZh;
       } else {
         el.winGlyph.textContent = isSelfDraw ? '自摸' : (hkActive ? '食糊' : '胡');
       }
@@ -1629,6 +1815,8 @@
     if (el.winTitle) {
       if (isDiscarder) {
         el.winTitle.textContent = 'Dealt In';
+      } else if (fzScore && fzScore.winName) {
+        el.winTitle.textContent = fzScore.winName;
       } else {
         el.winTitle.textContent = isSelfDraw ? 'Self-Draw Win' : 'Winning Hand';
       }
@@ -1645,7 +1833,11 @@
 
     clearChildren(el.winTileSlot);
     if (result.winningTile) {
-      el.winTileSlot.appendChild(renderTileNode(result.winningTile, { winning: true }));
+      const wtNode = renderTileNode(result.winningTile, { winning: true });
+      if (fuzhouActive && getFuzhouJinIndex(state) >= 0 && result.winningTile.index === getFuzhouJinIndex(state)) {
+        wtNode.classList.add('is-jin');
+      }
+      el.winTileSlot.appendChild(wtNode);
     }
 
     if (el.winFanPill) {
@@ -1664,6 +1856,18 @@
             ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
             : '';
         el.winFanPill.textContent = `${capLabel}${deltaText}`;
+        el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
+        el.winFanPill.classList.remove('hidden');
+      } else if (fzScore) {
+        const myDelta =
+          Array.isArray(fzScore.pointDeltas) && typeof fzScore.pointDeltas[state.mySeat] === 'number'
+            ? fzScore.pointDeltas[state.mySeat]
+            : null;
+        const deltaText =
+          myDelta !== null && myDelta !== 0
+            ? ` · ${myDelta > 0 ? `+${myDelta}` : `${myDelta}`} pts`
+            : '';
+        el.winFanPill.textContent = `${fzScore.baseSum} × ${fzScore.multiplier}${deltaText}`;
         el.winFanPill.classList.toggle('is-negative', myDelta !== null && myDelta < 0);
         el.winFanPill.classList.remove('hidden');
       } else {
@@ -1717,7 +1921,11 @@
     const result = state.roundResult;
     const seats = Array.isArray(state.seats) ? state.seats : [];
     const hkActive = isHkMode(state);
+    const fuzhouActive = isFuzhouMode(state);
+    const jinIndex = getFuzhouJinIndex(state);
     const hkScore = hkActive && result.hkScore ? result.hkScore : null;
+    const fzScore = fuzhouActive && result.fuzhouScore ? result.fuzhouScore : null;
+    const scoreObj = hkScore || fzScore;
     const matchComplete = Boolean(hkActive && result.matchComplete);
 
     clearChildren(el.roundEndMelds);
@@ -1732,23 +1940,31 @@
       el.roundEndTitle.textContent = 'Exhaustive Draw';
       el.roundEndSubtitle.textContent = hkActive
         ? 'The wall is empty — dealer retains seat with 0 pt transfer.'
-        : 'The wall is empty with no winning claim.';
+        : (fuzhouActive
+            ? 'Reserved wall reached — dealer retains seat (+1 streak) with 0 pt transfer.'
+            : 'The wall is empty with no winning claim.');
       el.roundEndHandSection.classList.add('hidden');
     } else {
       const winner = seats[result.winnerSeat];
       const winnerName = winner ? winner.name : `Seat ${result.winnerSeat}`;
       const winnerWind = WIND_NAMES[displayWindIndex(winner || { seat: result.winnerSeat }, state)] || '';
 
-      if (result.type === 'self_draw') {
-        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Self-Draw' : 'Self-Draw Win';
-        el.roundEndTitle.textContent = 'Self-Draw Win';
+      if (fzScore && fzScore.winId === 'qiangjin') {
+        el.roundEndBadge.textContent = 'Qiangjin · 搶金';
+        el.roundEndTitle.textContent = 'Robbing the Jin';
+        el.roundEndSubtitle.textContent = `${winnerName} (${winnerWind}) robbed the Jin tile.`;
+      } else if (result.type === 'self_draw') {
+        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Self-Draw' : (fzScore ? `${fzScore.winName} · ${fzScore.winZh}` : 'Self-Draw Win');
+        el.roundEndTitle.textContent = fzScore ? fzScore.winName : 'Self-Draw Win';
         el.roundEndSubtitle.textContent = `${winnerName} (${winnerWind}) drew the winning tile.`;
       } else {
         const discarder = seats[result.discarderSeat];
         const discarderName = discarder ? discarder.name : `Seat ${result.discarderSeat}`;
-        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Discard Win' : 'Discard Win';
-        el.roundEndTitle.textContent = 'Discard Win';
-        el.roundEndSubtitle.textContent = `${winnerName} (${winnerWind}) won off ${discarderName}'s discard.`;
+        el.roundEndBadge.textContent = matchComplete ? 'Match Complete · Discard Win' : (fzScore ? `${fzScore.winName} · ${fzScore.winZh}` : 'Discard Win');
+        el.roundEndTitle.textContent = fzScore ? fzScore.winName : 'Discard Win';
+        el.roundEndSubtitle.textContent = fuzhouActive
+          ? `${winnerName} (${winnerWind}) won off ${discarderName}'s discard (discarder pays all 3).`
+          : `${winnerName} (${winnerWind}) won off ${discarderName}'s discard.`;
       }
 
       if (Array.isArray(result.winningMelds)) {
@@ -1768,22 +1984,32 @@
           skippedWinningCopy = true;
           continue;
         }
-        el.roundEndHand.appendChild(renderTileNode(tile, { mini: true }));
+        const tNode = renderTileNode(tile, { mini: true });
+        if (fuzhouActive && jinIndex >= 0 && tile.index === jinIndex) {
+          tNode.classList.add('is-jin');
+        }
+        el.roundEndHand.appendChild(tNode);
       }
 
       if (winTile) {
-        el.roundEndWinningTile.appendChild(
-          renderTileNode(winTile, { winning: true })
-        );
+        const wtNode = renderTileNode(winTile, { winning: true });
+        if (fuzhouActive && jinIndex >= 0 && winTile.index === jinIndex) {
+          wtNode.classList.add('is-jin');
+        }
+        el.roundEndWinningTile.appendChild(wtNode);
       }
 
       el.roundEndHandSection.classList.remove('hidden');
     }
 
-    // HK Fan Breakdown
-    const hasBreakdown = Boolean(hkScore && Array.isArray(hkScore.breakdown) && hkScore.breakdown.length > 0 && result.type !== 'draw');
-    el.roundEndHkSection.classList.toggle('hidden', !hasBreakdown);
-    if (hasBreakdown) {
+    // HK Fan Breakdown or Fuzhou Score Breakdown
+    const hasHkBreakdown = Boolean(hkScore && Array.isArray(hkScore.breakdown) && hkScore.breakdown.length > 0 && result.type !== 'draw');
+    const hasFzBreakdown = Boolean(fzScore && Array.isArray(fzScore.breakdown) && fzScore.breakdown.length > 0 && result.type !== 'draw');
+    el.roundEndHkSection.classList.toggle('hidden', !(hasHkBreakdown || hasFzBreakdown));
+    if (el.roundEndHkTitle) {
+      el.roundEndHkTitle.textContent = hasFzBreakdown ? 'Score Breakdown' : 'Fan Breakdown';
+    }
+    if (hasHkBreakdown) {
       const capped = hkScore.cappedFan;
       const raw = hkScore.rawFan;
       if (hkScore.isLimit) {
@@ -1808,17 +2034,42 @@
         li.appendChild(makeEl('span', 'fan-item-val', `+${item.fan}F`));
         el.roundEndFanList.appendChild(li);
       }
+    } else if (hasFzBreakdown) {
+      el.roundEndFanTotal.textContent = result.type === 'discard_win'
+        ? `${fzScore.baseSum} × ${fzScore.multiplier} = ${fzScore.unitScore} (×3 = ${fzScore.unitScore * 3} shooter)`
+        : `${fzScore.baseSum} × ${fzScore.multiplier} = ${fzScore.unitScore}/seat`;
+      for (const item of fzScore.breakdown) {
+        const li = makeEl('li', 'fan-item');
+        const nameWrap = makeEl('span', 'fan-item-name');
+        nameWrap.appendChild(document.createTextNode(item.name || item.id || 'Bonus'));
+        if (item.zh) {
+          nameWrap.appendChild(makeEl('span', 'guide-zh', item.zh));
+        }
+        if (item.note) {
+          nameWrap.appendChild(makeEl('span', 'guide-note-cell', ` · ${item.note}`));
+        }
+        li.appendChild(nameWrap);
+        li.appendChild(makeEl('span', 'fan-item-val', `+${item.value}`));
+        el.roundEndFanList.appendChild(li);
+      }
+      const multLi = makeEl('li', 'fan-item');
+      const multName = makeEl('span', 'fan-item-name');
+      multName.appendChild(document.createTextNode(fzScore.winName || 'Win Multiplier'));
+      if (fzScore.winZh) multName.appendChild(makeEl('span', 'guide-zh', fzScore.winZh));
+      multLi.appendChild(multName);
+      multLi.appendChild(makeEl('span', 'fan-item-val', `×${fzScore.multiplier}`));
+      el.roundEndFanList.appendChild(multLi);
     }
 
-    // HK Point Deltas
-    const showDeltas = Boolean(hkScore && Array.isArray(hkScore.pointDeltas) && hkScore.pointDeltas.length === 4);
+    // Point Deltas (HK & Fuzhou)
+    const showDeltas = Boolean(scoreObj && Array.isArray(scoreObj.pointDeltas) && scoreObj.pointDeltas.length === 4);
     el.roundEndDeltasSection.classList.toggle('hidden', !showDeltas);
     if (showDeltas) {
       for (let i = 0; i < 4; i++) {
         const s = seats[i] || { seat: i, name: `Seat ${i}` };
-        const delta = hkScore.pointDeltas[i] || 0;
-        const updated = Array.isArray(hkScore.updatedScores) && typeof hkScore.updatedScores[i] === 'number'
-          ? hkScore.updatedScores[i]
+        const delta = scoreObj.pointDeltas[i] || 0;
+        const updated = Array.isArray(scoreObj.updatedScores) && typeof scoreObj.updatedScores[i] === 'number'
+          ? scoreObj.updatedScores[i]
           : s.score;
         const card = makeEl('div', 'delta-card');
         card.appendChild(makeEl('span', 'delta-name', `${WINDS[displayWindIndex(s, state)]} · ${s.name}`));
@@ -1869,6 +2120,56 @@
 
   function openHkGuide() {
     if (!el.hkGuideModal) return;
+    const requestIsFuzhou = isFuzhouMode(app.state);
+    if (requestIsFuzhou) {
+      if (el.hkGuideBadge) el.hkGuideBadge.textContent = 'Fuzhou Mahjong · 144 Tiles';
+      const startPts = (app.fuzhouGuideData && app.fuzhouGuideData.startingPoints) || 500;
+      const basePts = (app.fuzhouGuideData && app.fuzhouGuideData.basePoints) || 3;
+      const deadWall = (app.fuzhouGuideData && app.fuzhouGuideData.baseReservedWall) || 18;
+      el.hkGuideActiveRules.textContent = `16-tile hand · Jin wildcard · Base ${basePts} · ${deadWall} reserved wall · ${startPts} starting pts`;
+      el.hkGuideModal.classList.remove('hidden');
+      if (el.hkGuideCloseBtn) el.hkGuideCloseBtn.focus();
+
+      if (app.fuzhouGuideData) {
+        renderFuzhouGuideContent(app.fuzhouGuideData);
+        return;
+      }
+      clearChildren(el.hkGuideBody);
+      el.hkGuideBody.appendChild(makeEl('p', 'guide-status', 'Loading scoring guide…'));
+      if (app.fuzhouGuideLoading) return;
+      app.fuzhouGuideLoading = true;
+
+      fetch('/api/guide/fuzhou', { headers: { Accept: 'application/json' } })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((data) => {
+          app.fuzhouGuideLoading = false;
+          app.fuzhouGuideData = data;
+          if (!isHkGuideOpen() || isFuzhouMode(app.state) !== requestIsFuzhou) return;
+          const activeStart = data && data.startingPoints ? data.startingPoints : 500;
+          const activeBase = data && data.basePoints ? data.basePoints : 3;
+          const activeDead = data && data.baseReservedWall ? data.baseReservedWall : 18;
+          el.hkGuideActiveRules.textContent = `16-tile hand · Jin wildcard · Base ${activeBase} · ${activeDead} reserved wall · ${activeStart} starting pts`;
+          renderFuzhouGuideContent(data);
+        })
+        .catch(() => {
+          app.fuzhouGuideLoading = false;
+          if (!isHkGuideOpen() || isFuzhouMode(app.state) !== requestIsFuzhou) return;
+          clearChildren(el.hkGuideBody);
+          const errP = makeEl('p', 'guide-status', 'Could not load scoring guide.');
+          const retryBtn = makeEl('button', 'btn btn-secondary btn-sm', 'Retry');
+          retryBtn.type = 'button';
+          retryBtn.style.alignSelf = 'center';
+          retryBtn.addEventListener('click', openHkGuide);
+          el.hkGuideBody.appendChild(errP);
+          el.hkGuideBody.appendChild(retryBtn);
+        });
+      return;
+    }
+
+    if (el.hkGuideBadge) el.hkGuideBadge.textContent = 'Hong Kong Old Style · 144 Tiles';
     const cfg = (app.state && app.state.config) || { minFan: 3, maxFan: 10 };
     const startPts = (app.hkGuideData && app.hkGuideData.startingPoints) || 500;
     el.hkGuideActiveRules.textContent = `Active table: ${cfg.minFan}F min · ${cfg.maxFan}F cap · ${startPts} starting pts`;
@@ -1879,10 +2180,10 @@
       renderHkGuideContent(app.hkGuideData);
       return;
     }
-    if (app.hkGuideLoading) return;
-    app.hkGuideLoading = true;
     clearChildren(el.hkGuideBody);
     el.hkGuideBody.appendChild(makeEl('p', 'guide-status', 'Loading scoring guide…'));
+    if (app.hkGuideLoading) return;
+    app.hkGuideLoading = true;
 
     fetch('/api/guide/hk-old-style', { headers: { Accept: 'application/json' } })
       .then((res) => {
@@ -1892,6 +2193,7 @@
       .then((data) => {
         app.hkGuideLoading = false;
         app.hkGuideData = data;
+        if (!isHkGuideOpen() || isFuzhouMode(app.state) !== requestIsFuzhou) return;
         const activeStart = data && data.startingPoints ? data.startingPoints : 500;
         const activeCfg = (app.state && app.state.config) || cfg;
         el.hkGuideActiveRules.textContent = `Active table: ${activeCfg.minFan}F min · ${activeCfg.maxFan}F cap · ${activeStart} starting pts`;
@@ -1899,6 +2201,7 @@
       })
       .catch(() => {
         app.hkGuideLoading = false;
+        if (!isHkGuideOpen() || isFuzhouMode(app.state) !== requestIsFuzhou) return;
         clearChildren(el.hkGuideBody);
         const errP = makeEl('p', 'guide-status', 'Could not load scoring guide.');
         const retryBtn = makeEl('button', 'btn btn-secondary btn-sm', 'Retry');
@@ -2009,6 +2312,76 @@
       const ul = makeEl('ul', 'guide-notes-list');
       for (const note of guide.notes) {
         ul.appendChild(makeEl('li', '', typeof note === 'string' ? note : String(note.text || note.note || '')));
+      }
+      sec.appendChild(ul);
+      el.hkGuideBody.appendChild(sec);
+    }
+  }
+
+  function renderFuzhouGuideContent(data) {
+    clearChildren(el.hkGuideBody);
+    const guide = (data && data.guide) || {};
+
+    if (Array.isArray(guide.winTiers) && guide.winTiers.length > 0) {
+      const sec = makeEl('section', 'guide-section');
+      sec.appendChild(makeEl('h3', '', 'Win Multipliers'));
+      const table = makeEl('table', 'guide-table');
+      const thead = makeEl('thead');
+      const hr = makeEl('tr');
+      hr.appendChild(makeEl('th', '', 'Win Type'));
+      hr.appendChild(makeEl('th', 'num', 'Mult'));
+      hr.appendChild(makeEl('th', '', 'Rule'));
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tbody = makeEl('tbody');
+      for (const item of guide.winTiers) {
+        const tr = makeEl('tr');
+        const td = makeEl('td');
+        td.appendChild(document.createTextNode(item.name || ''));
+        if (item.zh) td.appendChild(makeEl('span', 'guide-zh', item.zh));
+        tr.appendChild(td);
+        tr.appendChild(makeEl('td', 'num', `×${item.multiplier}`));
+        tr.appendChild(makeEl('td', 'guide-note-cell', item.description || ''));
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      sec.appendChild(table);
+      el.hkGuideBody.appendChild(sec);
+    }
+
+    if (Array.isArray(guide.bonuses) && guide.bonuses.length > 0) {
+      const sec = makeEl('section', 'guide-section');
+      sec.appendChild(makeEl('h3', '', 'Additive Base Points'));
+      const table = makeEl('table', 'guide-table');
+      const thead = makeEl('thead');
+      const hr = makeEl('tr');
+      hr.appendChild(makeEl('th', '', 'Component'));
+      hr.appendChild(makeEl('th', 'num', 'Pts'));
+      hr.appendChild(makeEl('th', '', 'Rule'));
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tbody = makeEl('tbody');
+      for (const item of guide.bonuses) {
+        const tr = makeEl('tr');
+        const td = makeEl('td');
+        td.appendChild(document.createTextNode(item.name || ''));
+        if (item.zh) td.appendChild(makeEl('span', 'guide-zh', item.zh));
+        tr.appendChild(td);
+        tr.appendChild(makeEl('td', 'num', `+${item.value}`));
+        tr.appendChild(makeEl('td', 'guide-note-cell', item.description || ''));
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      sec.appendChild(table);
+      el.hkGuideBody.appendChild(sec);
+    }
+
+    if (Array.isArray(guide.notes) && guide.notes.length > 0) {
+      const sec = makeEl('section', 'guide-section');
+      sec.appendChild(makeEl('h3', '', 'Rules Summary'));
+      const ul = makeEl('ul', 'guide-notes-list');
+      for (const note of guide.notes) {
+        ul.appendChild(makeEl('li', '', String(note)));
       }
       sec.appendChild(ul);
       el.hkGuideBody.appendChild(sec);
@@ -2273,9 +2646,9 @@
       }
       app.lastDiscardTileId = nextDiscardTileId;
 
-      // Detect newly drawn Flower / Season bonus tiles (HK mode)
+      // Detect newly drawn bonus tiles (HK Flowers/Seasons & Fuzhou Honors/Flowers/Seasons)
       let drewBonusForMe = false;
-      if (isHkMode(nextState) && Array.isArray(nextState.seats)) {
+      if (isScoredMode(nextState) && Array.isArray(nextState.seats)) {
         const myNewFlowers = [];
         for (let s = 0; s < 4; s++) {
           const prevSeat = prevState && Array.isArray(prevState.seats) ? prevState.seats[s] : null;
@@ -2289,9 +2662,9 @@
               ? nextState.seats[s].flowers
               : [];
           for (const ft of nextFlowers) {
-            if (!prevIds.has(ft.id)) {
+            if (!prevIds.has(ft.id) && !startedFreshHand) {
               app.pendingNewFlowerIds.add(ft.id);
-              if (s === nextState.mySeat && !startedFreshHand) {
+              if (s === nextState.mySeat) {
                 myNewFlowers.push(ft);
               }
             }
@@ -2432,6 +2805,9 @@
       clearSession();
       stopCountdownLoop();
       clearAllCallouts();
+      clearGameStartSequence();
+      clearFlowerDrawAnimation();
+      clearWinAnimation(false);
       app.state = null;
       app.activeRoomCode = null;
       app.lastSeenEventId = null;
@@ -2600,6 +2976,11 @@
       maxFan: Number(el.hkMaxFanSelect.value),
     });
   });
+  if (el.variantFuzhouBtn) {
+    el.variantFuzhouBtn.addEventListener('click', () => {
+      emitRoomConfig({ variant: 'fuzhou' });
+    });
+  }
   el.hkMinFanSelect.addEventListener('change', () => {
     emitRoomConfig({
       variant: 'hk-old-style',
