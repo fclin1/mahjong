@@ -625,6 +625,7 @@ body {
 /* Lobby Room Preview */
 .room-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
@@ -759,13 +760,14 @@ body {
 }
 
 .lobby-table-preview {
+  --lobby-center-col: 112px;
   display: grid;
-  grid-template-columns: 1fr 112px 1fr;
+  grid-template-columns: 1fr var(--lobby-center-col) 1fr;
   grid-template-rows: auto auto auto;
   grid-template-areas:
-    ". top ."
+    "top top top"
     "left center right"
-    ". bottom .";
+    "bottom bottom bottom";
   gap: var(--sp-3);
   align-items: center;
   padding: var(--sp-4);
@@ -779,6 +781,12 @@ body {
 .lobby-seat-left { grid-area: left; }
 .lobby-seat-right { grid-area: right; }
 .lobby-seat-bottom { grid-area: bottom; }
+
+.lobby-seat-top,
+.lobby-seat-bottom {
+  justify-self: center;
+  width: calc((100% - var(--lobby-center-col) - var(--sp-3) * 2) / 2);
+}
 
 .lobby-center-medallion {
   grid-area: center;
@@ -810,6 +818,7 @@ body {
 }
 
 .lobby-seat {
+  min-width: 0;
   min-height: 92px;
   display: flex;
   flex-direction: column;
@@ -833,9 +842,11 @@ body {
 
 .lobby-seat-top-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 
 .lobby-seat-name {
@@ -850,6 +861,8 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .lobby-footer {
@@ -879,6 +892,7 @@ body {
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--ivory);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -898,6 +912,7 @@ body {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .tag-host {
@@ -3517,6 +3532,12 @@ body {
       "top"
       "left";
     padding: var(--sp-3);
+  }
+
+  .lobby-seat-top,
+  .lobby-seat-bottom {
+    justify-self: stretch;
+    width: auto;
   }
 
   .lobby-center-medallion {
